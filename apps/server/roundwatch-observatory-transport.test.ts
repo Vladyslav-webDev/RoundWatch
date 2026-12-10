@@ -101,6 +101,7 @@ function fixture(t: TestContext, networkConfig = TESTNET_NETWORK_CONFIG) {
       validateCurrent: t.mock.fn(completeReadiness),
    });
    const runtime = createAppRuntime({
+      operatingMode: 'paid',
       avmAddress: RECEIVER, networkConfig, facilitatorClient: facilitator, store, indexer,
       syncFacilitatorOnStart: false, economicsMetrics: metrics, requestTelemetry: telemetry,
       readinessCheck: publicReadiness, paidAdmissionReadinessCheck: paidReadiness,
@@ -737,6 +738,7 @@ test('Observatory cannot refresh strict paid evidence or consume tokens; normal 
       healthProbe: f.probe, maximumEvidenceAgeMilliseconds: 30_000,
    });
    const app = createAppRuntime({
+      operatingMode: 'paid',
       avmAddress: RECEIVER, facilitatorClient: f.facilitator, store: f.store, indexer: f.indexer,
       syncFacilitatorOnStart: false, paidAdmissionReadinessCheck: strict,
    });

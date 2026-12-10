@@ -4,10 +4,13 @@ import {
    eligibilityBoundarySummary,
    NEW_WATCH_IDEMPOTENCY_PLACEHOLDER,
    NEW_WATCH_INVOICE_NOTE_PLACEHOLDER,
+   RESEARCH_MODE_DESCRIPTION,
+   type RoundWatchOperatingMode,
 } from './roundwatch-contract.js';
 import { MCP_MODERN_PROTOCOL_VERSION } from './mcp.js';
 
 interface MachineReadableDocsOptions {
+   operatingMode: RoundWatchOperatingMode;
    networkConfig: RoundWatchNetworkConfig;
    publicBaseUrl?: string;
    serviceReceiver: string;
@@ -28,6 +31,7 @@ export function buildOpenApiDocument(
    options: MachineReadableDocsOptions,
 ): Record<string, unknown> {
    const {
+      operatingMode,
       networkConfig,
       publicBaseUrl,
       serviceReceiver,
@@ -38,6 +42,7 @@ export function buildOpenApiDocument(
       watchPath,
    } = options;
 
+   const researchMode = operatingMode === 'research';
    const watchStatusPath = `${watchPath}/{id}`;
    const watchRecoveryPath = `${watchPath}/recover`;
    const eligibility = buildWatchEligibilityContract(
@@ -60,15 +65,38 @@ export function buildOpenApiDocument(
       settlementHeader: 'PAYMENT-RESPONSE',
       watchEligibility: eligibility,
    };
+   const unavailableCreate = researchMode ? {
+      tags: ['RoundWatch'],
+      operationId: 'watchCreationUnavailable',
+      summary: 'New watch creation is unavailable in research mode',
+      responses: {
+         '503': {
+            description:
+               'New watches are unavailable. This endpoint issues no payment requirements and performs no verification or settlement in research mode.',
+            content: {
+               'application/json': {
+                  schema: { $ref: '#/components/schemas/ErrorResponse' },
+                  example: {
+                     error: 'New RoundWatch watches are unavailable in research mode',
+                     code: 'watch_creation_disabled',
+                  },
+               },
+            },
+         },
+      },
+   } : undefined;
 
    return {
       openapi: '3.1.0',
       info: {
          title: 'RoundWatch API',
          version: '1.0.0',
-         summary: 'Durable Algorand USDC payment monitoring for autonomous workflows',
-         description:
-            'RoundWatch creates one durable watch for an exact future top-level direct Algorand USDC payment when no transaction ID exists yet. Inner transactions, clawback transfers, and asset close-out transfers are outside the current matching contract. The create operation is paid through x402; status retrieval is free.',
+         summary: researchMode
+            ? 'Exploring durable payment observation'
+            : 'Durable Algorand USDC payment monitoring for autonomous workflows',
+         description: researchMode
+            ? `${RESEARCH_MODE_DESCRIPTION} This API provides a simulated x402 demonstration, watch status, and exact recovery of existing watch records.`
+            : 'RoundWatch creates one durable watch for an exact future top-level direct Algorand USDC payment when no transaction ID exists yet. Inner transactions, clawback transfers, and asset close-out transfers are outside the current matching contract. The create operation is paid through x402; status retrieval is free.',
          license: {
             name: 'MIT',
             identifier: 'MIT',
@@ -87,15 +115,19 @@ export function buildOpenApiDocument(
               ],
            }
          : {}),
-      externalDocs: {
+      externalDocs: researchMode ? {
+         description: 'RoundWatch research quickstart and historical evidence',
+         url: `${GITHUB_URL}#research-quickstart`,
+      } : {
          description: 'RoundWatch quickstart',
          url: QUICKSTART_URL,
       },
       tags: [
          {
             name: 'RoundWatch',
-            description:
-               'Create and retrieve durable watches for exact future Algorand USDC payments.',
+            description: researchMode
+               ? 'Status and exact recovery for existing Algorand USDC watches.'
+               : 'Create and retrieve durable watches for exact future Algorand USDC payments.',
          },
          {
             name: 'Service',
@@ -108,8 +140,9 @@ export function buildOpenApiDocument(
                tags: ['Service'],
                operationId: 'getHealth',
                summary: 'Check RoundWatch process liveness',
-               description:
-                  'Liveness only. A 200 response does not claim that durable storage and background workers are ready to accept paid obligations.',
+               description: researchMode
+                  ? 'Liveness only. Use /ready to check durable storage and background workers.'
+                  : 'Liveness only. A 200 response does not claim that durable storage and background workers are ready to accept paid obligations.',
                responses: {
                   '200': {
                      description: 'The HTTP process is alive.',
@@ -129,11 +162,14 @@ export function buildOpenApiDocument(
                tags: ['Service'],
                operationId: 'getReadiness',
                summary: 'Check durable-service readiness',
-               description:
-                  'Public readiness checks cached durable-write capability plus production worker progress/error freshness with transient-probe hysteresis. Paid watch admission separately refreshes stale Indexer capability evidence before issuing a 402 or accepting a signed retry, and fails closed before x402 verification when required capabilities are unavailable.',
+               description: researchMode
+                  ? 'Readiness checks durable storage and the background workers that observe and reconcile existing watches.'
+                  : 'Public readiness checks cached durable-write capability plus production worker progress/error freshness with transient-probe hysteresis. Paid watch admission separately refreshes stale Indexer capability evidence before issuing a 402 or accepting a signed retry, and fails closed before x402 verification when required capabilities are unavailable.',
                responses: {
                   '200': {
-                     description: 'RoundWatch is ready to accept paid obligations.',
+                     description: researchMode
+                        ? 'RoundWatch has working durable storage and background workers for existing watches.'
+                        : 'RoundWatch is ready to accept paid obligations.',
                      content: {
                         'application/json': {
                            schema: {
@@ -155,8 +191,27 @@ export function buildOpenApiDocument(
                },
             },
          },
+         ...(researchMode ? {
+            '/demo': {
+               get: {
+                  tags: ['Service'],
+                  operationId: 'getResearchDemo',
+                  summary: 'Read a simulated x402 verification response',
+                  responses: {
+                     '200': {
+                        description: 'Simulated response. No payment is requested or settled.',
+                        content: {
+                           'application/json': {
+                              schema: { $ref: '#/components/schemas/ResearchDemoResponse' },
+                           },
+                        },
+                     },
+                  },
+               },
+            },
+         } : {}),
          [watchPath]: {
-            post: {
+            post: unavailableCreate ?? {
                tags: ['RoundWatch'],
                operationId: 'createWatch',
                summary: 'Create a durable watch for one exact future USDC payment',
@@ -384,7 +439,9 @@ export function buildOpenApiDocument(
                      name: 'id',
                      in: 'path',
                      required: true,
-                     description: 'RoundWatch watch ID returned by createWatch.',
+                     description: researchMode
+                        ? 'Durable ID from an existing RoundWatch record.'
+                        : 'RoundWatch watch ID returned by createWatch.',
                      schema: {
                         type: 'string',
                         format: 'uuid',
@@ -422,10 +479,26 @@ export function buildOpenApiDocument(
       },
       components: {
          schemas: {
+            ...(researchMode ? {
+               ResearchDemoResponse: {
+                  type: 'object',
+                  additionalProperties: false,
+                  required: ['ok', 'mode', 'simulated', 'message', 'timestamp'],
+                  properties: {
+                     ok: { type: 'boolean', const: true },
+                     mode: { type: 'string', const: 'research' },
+                     simulated: { type: 'boolean', const: true },
+                     message: { type: 'string' },
+                     timestamp: { type: 'string', format: 'date-time' },
+                  },
+               },
+            } : {}),
             HealthResponse: {
                type: 'object',
                additionalProperties: false,
-               required: ['status', 'purpose', 'network'],
+               required: researchMode
+                  ? ['status', 'purpose', 'network', 'mode']
+                  : ['status', 'purpose', 'network'],
                properties: {
                   status: {
                      type: 'string',
@@ -439,12 +512,15 @@ export function buildOpenApiDocument(
                      type: 'string',
                      enum: ['mainnet', 'testnet'],
                   },
+                  ...(researchMode ? { mode: { type: 'string', const: 'research' } } : {}),
                },
             },
             ReadinessResponse: {
                type: 'object',
                additionalProperties: false,
-               required: ['status', 'network', 'checks'],
+               required: researchMode
+                  ? ['status', 'network', 'mode', 'checks']
+                  : ['status', 'network', 'checks'],
                properties: {
                   status: {
                      type: 'string',
@@ -454,6 +530,7 @@ export function buildOpenApiDocument(
                      type: 'string',
                      enum: ['mainnet', 'testnet'],
                   },
+                  ...(researchMode ? { mode: { type: 'string', const: 'research' } } : {}),
                   checks: {
                      type: 'object',
                      additionalProperties: {
@@ -476,15 +553,17 @@ export function buildOpenApiDocument(
                      type: 'string',
                      minLength: 8,
                      maxLength: 128,
-                     description:
-                        'Caller-generated stable key scoped to the x402 service payer. Reuse the same key only for the same semantic watch request. Do not submit discovery example literals; UUID-style keys are recommended.',
+                     description: researchMode
+                        ? 'Exact original idempotency key for the existing watch.'
+                        : 'Caller-generated stable key scoped to the x402 service payer. Reuse the same key only for the same semantic watch request. Do not submit discovery example literals; UUID-style keys are recommended.',
                   },
                   expectedSender: {
                      type: 'string',
                      minLength: 58,
                      maxLength: 58,
-                     description:
-                        'Checksum-valid nonzero Algorand address expected to send the future USDC payment. The zero address is rejected for new watch creation; exact legacy recovery remains supported.',
+                     description: researchMode
+                        ? 'Exact original expected sender, including the checksum-valid zero address if used by a legacy watch.'
+                        : 'Checksum-valid nonzero Algorand address expected to send the future USDC payment. The zero address is rejected for new watch creation; exact legacy recovery remains supported.',
                   },
                   expectedReceiver: {
                      type: 'string',
@@ -528,52 +607,54 @@ export function buildOpenApiDocument(
                   },
                ],
             },
-            CreateWatchResponse: {
-               type: 'object',
-               additionalProperties: false,
-               required: [
-                  'watchId',
-                  'workUnitBudget',
-                  'eligibilityTtlMs',
-                  'eligibility',
-                  'expiresAt',
-                  'message',
-               ],
-               properties: {
-                  watchId: {
-                     type: 'string',
-                     format: 'uuid',
-                  },
-                  workUnitBudget: {
-                     type: 'integer',
-                     minimum: 1,
-                     example: workUnitBudget,
-                  },
-                  eligibilityTtlMs: {
-                     type: 'integer',
-                     minimum: 1,
-                     example: watchTtlMilliseconds,
-                     description:
-                        'Creation-based eligibility window in milliseconds, disclosed before purchase.',
-                  },
-                  eligibility: {
-                     type: 'object',
-                     additionalProperties: true,
-                     example: eligibility,
-                     description:
-                        'Strict watch eligibility contract. confirmed-round must be > activationRound and round-time must be < expiresAt.',
-                  },
-                  expiresAt: {
-                     type: 'string',
-                     format: 'date-time',
-                     description:
-                        'Exact eligibility deadline persisted when the durable watch is prepared.',
-                  },
-                  message: {
-                     type: 'string',
+            ...(!researchMode ? {
+               CreateWatchResponse: {
+                  type: 'object',
+                  additionalProperties: false,
+                  required: [
+                     'watchId',
+                     'workUnitBudget',
+                     'eligibilityTtlMs',
+                     'eligibility',
+                     'expiresAt',
+                     'message',
+                  ],
+                  properties: {
+                     watchId: {
+                        type: 'string',
+                        format: 'uuid',
+                     },
+                     workUnitBudget: {
+                        type: 'integer',
+                        minimum: 1,
+                        example: workUnitBudget,
+                     },
+                     eligibilityTtlMs: {
+                        type: 'integer',
+                        minimum: 1,
+                        example: watchTtlMilliseconds,
+                        description:
+                           'Creation-based eligibility window in milliseconds, disclosed before purchase.',
+                     },
+                     eligibility: {
+                        type: 'object',
+                        additionalProperties: true,
+                        example: eligibility,
+                        description:
+                           'Strict watch eligibility contract. confirmed-round must be > activationRound and round-time must be < expiresAt.',
+                     },
+                     expiresAt: {
+                        type: 'string',
+                        format: 'date-time',
+                        description:
+                           'Exact eligibility deadline persisted when the durable watch is prepared.',
+                     },
+                     message: {
+                        type: 'string',
+                     },
                   },
                },
-            },
+            } : {}),
             Watch: {
                type: 'object',
                additionalProperties: false,
@@ -770,6 +851,37 @@ export function buildLlmsTxt(options: MachineReadableDocsOptions): string {
       watchPath,
    } = options;
    const base = publicBaseUrl ?? '';
+
+   if (options.operatingMode === 'research') {
+      return `# RoundWatch
+
+> Exploring durable payment observation on Algorand.
+
+${RESEARCH_MODE_DESCRIPTION}
+
+## Research API
+
+- Network: ${networkConfig.name}
+- CAIP-2: ${networkConfig.network}
+- Watched asset: Algorand USDC ASA ${networkConfig.usdcAssetId}
+- Simulated x402 response: GET ${base}/demo
+- Read an existing watch: GET ${base}${watchPath}/{id}
+- Recover a lost watch ID: POST ${base}${watchPath}/recover
+- Liveness and operating mode: GET ${base}/health
+- Durable storage and worker readiness: GET ${base}/ready
+- OpenAPI: ${base}/openapi.json
+- MCP Streamable HTTP: ${base}/mcp
+- Research quickstart and historical evidence: ${GITHUB_URL}#research-quickstart
+
+New watch creation is disabled. POST ${watchPath} returns HTTP 503 with code watch_creation_disabled and no payment challenge. The demonstration is simulated and returns HTTP 200 without requesting or settling a payment.
+
+## Existing watch records
+
+Retrieve an existing watch with its durable ID. If an earlier paid create response was lost, send the exact original watch specification and the public servicePayer address to the free recovery endpoint. Confirmed watches remain recoverable after expiry or post-activation indeterminate completion. Settlement-ambiguous watches retain their original reconciliation state. Matched results include the transaction ID and confirmed round. Exact matching covers top-level direct Algorand USDC transfers with the configured sender, receiver, amount, and an exact note if provided. ${eligibilityBoundarySummary(watchTtlMilliseconds)}
+
+MCP exposes service information, watch status, and exact recovery request preparation. For modern MCP calls, send MCP-Protocol-Version: ${MCP_MODERN_PROTOCOL_VERSION} and the same protocol version in _meta.io.modelcontextprotocol/protocolVersion.
+`;
+   }
 
    return `# RoundWatch
 

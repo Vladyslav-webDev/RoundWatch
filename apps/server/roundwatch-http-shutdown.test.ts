@@ -112,6 +112,7 @@ function createFixture(t: TestContext, idempotencyKey: string, hold: 'settlement
       return activateWatch(...args);
    });
    const runtime = createAppRuntime({
+      operatingMode: 'paid',
       avmAddress: SERVICE_RECEIVER, facilitatorClient: facilitator,
       store, indexer, requireSettlementIntent: true,
    });
@@ -306,6 +307,7 @@ test('S2 HTTP terminal outer admission bypasses readiness, paid admission, facil
       validateCurrent: () => { calls.paidReadiness += 1; return { ready: true, checks: { storage: true } }; },
    }) satisfies PaidAdmissionReadinessCheck;
    const runtime = createAppRuntime({
+      operatingMode: 'paid',
       avmAddress: SERVICE_RECEIVER, facilitatorClient: facilitator, store, indexer,
       readinessCheck: () => { calls.readiness += 1; return { ready: true, checks: { storage: true } }; },
       paidAdmissionReadinessCheck: paidReadiness,

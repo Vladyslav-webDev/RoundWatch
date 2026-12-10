@@ -142,6 +142,7 @@ function fixture(t: TestContext, config: RoundWatchNetworkConfig, fault: Fault =
       searchTransactionPage: async () => ({ transactions: [], currentRound: 201 }),
    };
    const runtime = createAppRuntime({
+      operatingMode: 'paid',
       avmAddress: SERVICE_RECEIVER, publicBaseUrl: 'https://roundwatch.offline.invalid',
       networkConfig: config, facilitatorClient: facilitator, store, indexer,
       requireSettlementIntent: true,

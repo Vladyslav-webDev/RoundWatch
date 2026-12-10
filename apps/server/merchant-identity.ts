@@ -1,3 +1,8 @@
+import {
+   RESEARCH_MODE_DESCRIPTION,
+   type RoundWatchOperatingMode,
+} from './roundwatch-contract.js';
+
 const ROUNDWATCH_SITE_URL = 'https://roundwatch.observer';
 const ROUNDWATCH_ICON_URL = `${ROUNDWATCH_SITE_URL}/favicon.svg`;
 const ROUNDWATCH_OG_IMAGE_URL = `${ROUNDWATCH_SITE_URL}/roundwatch-og.jpg`;
@@ -5,14 +10,25 @@ const ROUNDWATCH_TITLE = 'RoundWatch — Algorand x402 Payment Monitoring API';
 const ROUNDWATCH_DESCRIPTION =
    'Durable payment monitoring for one exact future Algorand USDC payment, with verified on-chain evidence.';
 
-export function merchantIdentityHtml(): string {
+export function merchantIdentityHtml(operatingMode: RoundWatchOperatingMode): string {
+   const researchMode = operatingMode === 'research';
+   const title = researchMode
+      ? 'RoundWatch API — Research and Demonstration'
+      : ROUNDWATCH_TITLE;
+   const description = researchMode ? RESEARCH_MODE_DESCRIPTION : ROUNDWATCH_DESCRIPTION;
+   const navigation = researchMode
+      ? `<a href="${ROUNDWATCH_SITE_URL}/">Research project</a>
+        <a href="/demo">Simulated x402 demo</a>`
+      : `<a href="${ROUNDWATCH_SITE_URL}/">Product</a>
+        <a href="${ROUNDWATCH_SITE_URL}/start">Quickstart</a>
+        <a href="${ROUNDWATCH_SITE_URL}/algorand-payment-monitoring-api">Technical guide</a>`;
    const structuredData = JSON.stringify({
       '@context': 'https://schema.org',
       '@type': 'WebAPI',
       name: 'RoundWatch',
       url: `${ROUNDWATCH_SITE_URL}/`,
-      description: ROUNDWATCH_DESCRIPTION,
-      documentation: `${ROUNDWATCH_SITE_URL}/start`,
+      description,
+      documentation: researchMode ? '/openapi.json' : `${ROUNDWATCH_SITE_URL}/start`,
       provider: {
          '@type': 'Organization',
          name: 'RoundWatch',
@@ -26,25 +42,25 @@ export function merchantIdentityHtml(): string {
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="application-name" content="RoundWatch" />
-    <meta name="description" content="${ROUNDWATCH_DESCRIPTION}" />
+    <meta name="description" content="${description}" />
     <link rel="canonical" href="${ROUNDWATCH_SITE_URL}/" />
     <link rel="icon" type="image/svg+xml" href="${ROUNDWATCH_ICON_URL}" />
     <link rel="alternate" type="application/json" href="/openapi.json" title="RoundWatch OpenAPI" />
     <link rel="alternate" type="text/plain" href="/llms.txt" title="RoundWatch LLM instructions" />
-    <title>${ROUNDWATCH_TITLE}</title>
+    <title>${title}</title>
     <meta property="og:type" content="website" />
     <meta property="og:site_name" content="RoundWatch" />
     <meta property="og:url" content="${ROUNDWATCH_SITE_URL}/" />
-    <meta property="og:title" content="${ROUNDWATCH_TITLE}" />
-    <meta property="og:description" content="${ROUNDWATCH_DESCRIPTION}" />
+    <meta property="og:title" content="${title}" />
+    <meta property="og:description" content="${description}" />
     <meta property="og:image" content="${ROUNDWATCH_OG_IMAGE_URL}" />
     <meta property="og:image:type" content="image/jpeg" />
     <meta property="og:image:width" content="1200" />
     <meta property="og:image:height" content="630" />
     <meta property="og:image:alt" content="RoundWatch payment monitoring API" />
     <meta name="twitter:card" content="summary_large_image" />
-    <meta name="twitter:title" content="${ROUNDWATCH_TITLE}" />
-    <meta name="twitter:description" content="${ROUNDWATCH_DESCRIPTION}" />
+    <meta name="twitter:title" content="${title}" />
+    <meta name="twitter:description" content="${description}" />
     <meta name="twitter:image" content="${ROUNDWATCH_OG_IMAGE_URL}" />
     <script type="application/ld+json">${structuredData}</script>
     <style>
@@ -68,11 +84,9 @@ export function merchantIdentityHtml(): string {
         <span>RoundWatch</span>
       </div>
       <h1>RoundWatch API</h1>
-      <p>${ROUNDWATCH_DESCRIPTION}</p>
+      <p>${description}</p>
       <nav aria-label="RoundWatch links">
-        <a href="${ROUNDWATCH_SITE_URL}/">Product</a>
-        <a href="${ROUNDWATCH_SITE_URL}/start">Quickstart</a>
-        <a href="${ROUNDWATCH_SITE_URL}/algorand-payment-monitoring-api">Technical guide</a>
+        ${navigation}
         <a href="/openapi.json">OpenAPI</a>
         <a href="/llms.txt">LLMs</a>
         <a href="https://github.com/Vladyslav-webDev/RoundWatch/blob/main/server.json">MCP Registry</a>

@@ -6,6 +6,7 @@ import { isValidAlgorandAddress } from '@x402/avm';
 
 import { createAppRuntime } from './app.js';
 import { ApplicationLifetime } from './roundwatch-application-lifetime.js';
+import { resolveRoundWatchOperatingMode } from './roundwatch-contract.js';
 import { createRoundWatchHttpFetch } from './roundwatch-observatory-transport.js';
 import { RoundWatchFacilitatorClient } from './roundwatch-facilitator.js';
 import {
@@ -104,6 +105,7 @@ if (!isValidAlgorandAddress(avmAddress)) {
 }
 
 let networkConfig;
+let operatingMode;
 let publicBaseUrl;
 let watchTtlMilliseconds;
 let maxOpenWatches;
@@ -129,6 +131,7 @@ let shutdownDeadlineMilliseconds;
 try {
    shutdownDeadlineMilliseconds = parseShutdownDeadline(process.env.ROUNDWATCH_SHUTDOWN_DEADLINE_MS);
    networkConfig = resolveRoundWatchNetwork(process.env.ROUNDWATCH_NETWORK);
+   operatingMode = resolveRoundWatchOperatingMode(process.env.ROUNDWATCH_OPERATING_MODE);
    publicBaseUrl = resolveRoundWatchPublicBaseUrl(
       process.env.ROUNDWATCH_PUBLIC_BASE_URL,
       networkConfig.name,
@@ -236,19 +239,20 @@ try {
    process.exit(1);
 }
 
-const faultExitAfterSettle =
+const testnetFaultRequested =
    process.env.ROUNDWATCH_TESTNET_EXIT_AFTER_SETTLE?.trim() === '1';
 const economicsInstrumentationEnabled =
    process.env.ROUNDWATCH_ECONOMICS_METRICS?.trim() === '1';
 // Captured once; optional transport validates silently and fails closed.
 const observatoryToken = process.env.ROUNDWATCH_OBSERVATORY_TOKEN;
 
-if (faultExitAfterSettle && networkConfig.name !== 'testnet') {
+if (testnetFaultRequested && networkConfig.name !== 'testnet') {
    console.error(
       'ROUNDWATCH_TESTNET_EXIT_AFTER_SETTLE is a TestNet-only fault-injection switch and is forbidden on MainNet',
    );
    process.exit(1);
 }
+const faultExitAfterSettle = operatingMode === 'paid' && testnetFaultRequested;
 
 const configuredDatabasePath = process.env.ROUNDWATCH_DB_PATH?.trim();
 
@@ -463,6 +467,7 @@ try {
          store,
          indexer,
          networkConfig,
+         operatingMode,
          publicBaseUrl,
          economicsMetrics,
          signedPaymentGateOptions: {
@@ -538,9 +543,12 @@ try {
          console.log(
             `Conservative background Indexer ceiling: ${backgroundIndexerRequestCeiling} logical request opportunities / watch`,
          );
-         console.log(
-            `Signed-payment gate: ${signedPaymentRequestsPerSecond}/s burst=${signedPaymentBurst} concurrency=${signedPaymentConcurrency}`,
-         );
+         console.log(`RoundWatch operating mode: ${operatingMode}`);
+         if (operatingMode === 'paid') {
+            console.log(
+               `Signed-payment gate: ${signedPaymentRequestsPerSecond}/s burst=${signedPaymentBurst} concurrency=${signedPaymentConcurrency}`,
+            );
+         }
          console.log(`Indexer dispatcher: ${indexerRequestsPerSecond}/s burst=${indexerBurst} concurrency=${indexerConcurrency}; scan window=${scanRoundWindow} rounds`);
          console.log(`Indexer scan query variant: ${scanQueryVariant}`);
          console.log(

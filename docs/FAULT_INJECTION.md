@@ -31,6 +31,7 @@ In `apps/server/.env`, keep the known-good TestNet wallet/facilitator settings a
 
 ```text
 ROUNDWATCH_NETWORK=testnet
+ROUNDWATCH_OPERATING_MODE=paid
 ROUNDWATCH_DB_PATH=data/roundwatch-fault.sqlite
 ROUNDWATCH_TESTNET_EXIT_AFTER_SETTLE=1
 ```

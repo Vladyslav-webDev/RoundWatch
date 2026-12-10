@@ -7,6 +7,8 @@ import {
    eligibilityBoundarySummary,
    newWatchCallerIntentAdmissionError,
    newWatchSenderAdmissionError,
+   RESEARCH_MODE_DESCRIPTION,
+   type RoundWatchOperatingMode,
 } from './roundwatch-contract.js';
 import {
    MAX_MCP_REQUEST_BODY_BYTES,
@@ -33,10 +35,12 @@ const MAX_JSON_RPC_ID_BYTES = 128;
 const MAX_MCP_METHOD_BYTES = 128;
 const MAX_MCP_TOOL_NAME_BYTES = 128;
 const MAX_MCP_WATCH_ID_BYTES = 128;
+const RESEARCH_INSTRUCTIONS = `${RESEARCH_MODE_DESCRIPTION} Use service_info for research endpoints, prepare_recovery to prepare the free exact recovery request for an existing watch, and get_watch to retrieve durable status.`;
 
 interface McpDependencies {
    store: RoundWatchStore;
    networkConfig: RoundWatchNetworkConfig;
+   operatingMode: RoundWatchOperatingMode;
    publicBaseUrl?: string;
    serviceReceiver: string;
    servicePriceUsd: string;
@@ -251,6 +255,12 @@ const tools = [
    },
 ] as const;
 
+const researchTools = tools
+   .filter(tool => tool.name !== 'roundwatch.prepare_watch')
+   .map(tool => tool.name === 'roundwatch.service_info'
+      ? { ...tool, description: 'Return the research mode, free demo, Algorand USDC asset, and existing-watch recovery and status endpoints.' }
+      : tool);
+
 export async function handleMcpHttpRequest(
    request: Request,
    dependencies: McpDependencies,
@@ -320,6 +330,7 @@ export async function handleMcpHttpRequest(
    }
 
    const modern = protocol.modern;
+   const researchMode = dependencies.operatingMode === 'research';
 
    if (modern) {
       const headerError = validateModernHeaders(request, message);
@@ -349,8 +360,9 @@ export async function handleMcpHttpRequest(
             {
                supportedVersions: [MCP_MODERN_PROTOCOL_VERSION],
                capabilities: { tools: {} },
-               instructions:
-                  'RoundWatch monitors one exact future Algorand USDC payment when no transaction ID exists yet. Use service_info to inspect the contract, prepare_watch to validate and prepare the paid HTTP request, prepare_recovery to prepare the free exact recovery request if a paid response was lost, and get_watch to retrieve durable status. Preparation tools never sign or settle payments.',
+               instructions: researchMode
+                  ? RESEARCH_INSTRUCTIONS
+                  : 'RoundWatch monitors one exact future Algorand USDC payment when no transaction ID exists yet. Use service_info to inspect the contract, prepare_watch to validate and prepare the paid HTTP request, prepare_recovery to prepare the free exact recovery request if a paid response was lost, and get_watch to retrieve durable status. Preparation tools never sign or settle payments.',
                ttlMs: TOOL_LIST_TTL_MS,
                cacheScope: 'public',
             },
@@ -382,8 +394,9 @@ export async function handleMcpHttpRequest(
             name: SERVER_NAME,
             version: SERVER_VERSION,
          },
-         instructions:
-            'RoundWatch monitors one exact future Algorand USDC payment when no transaction ID exists yet.',
+         instructions: researchMode
+            ? RESEARCH_INSTRUCTIONS
+            : 'RoundWatch monitors one exact future Algorand USDC payment when no transaction ID exists yet.',
       });
    }
 
@@ -393,7 +406,7 @@ export async function handleMcpHttpRequest(
 
    if (method === 'tools/list') {
       const result = {
-         tools,
+         tools: researchMode ? researchTools : tools,
          ...(modern
             ? {
                  ttlMs: TOOL_LIST_TTL_MS,
@@ -448,6 +461,15 @@ export async function handleMcpHttpRequest(
          }
 
          case 'roundwatch.prepare_watch': {
+            if (researchMode) {
+               return jsonRpcHttpError(
+                  id,
+                  -32602,
+                  'roundwatch.prepare_watch is unavailable in research mode',
+                  400,
+               );
+            }
+
             const validation = validatePrepareArguments(args);
             if ('error' in validation) {
                return toolError(id, validation.error, modern);
@@ -588,10 +610,12 @@ export async function handleMcpHttpRequest(
 }
 
 function serviceInfo(dependencies: McpDependencies) {
+   const researchMode = dependencies.operatingMode === 'research';
    return {
       name: 'RoundWatch',
-      description:
-         'Durable monitoring for one exact future Algorand USDC payment when no transaction ID exists yet.',
+      description: researchMode
+         ? RESEARCH_MODE_DESCRIPTION
+         : 'Durable monitoring for one exact future Algorand USDC payment when no transaction ID exists yet.',
       network: dependencies.networkConfig.name,
       caip2: dependencies.networkConfig.network,
       watchedAsset: {
@@ -599,11 +623,30 @@ function serviceInfo(dependencies: McpDependencies) {
          asaId: dependencies.networkConfig.usdcAssetId,
          decimals: 6,
       },
-      createWatch: {
-         method: 'POST',
-         url: absoluteUrl(dependencies.publicBaseUrl, dependencies.watchPath),
-         paid: true,
-      },
+      ...(researchMode
+         ? {
+              mode: dependencies.operatingMode,
+              createWatch: { available: false },
+              demo: {
+                 method: 'GET',
+                 url: absoluteUrl(dependencies.publicBaseUrl, '/demo'),
+                 simulated: true,
+              },
+           }
+         : {
+              createWatch: {
+                 method: 'POST',
+                 url: absoluteUrl(dependencies.publicBaseUrl, dependencies.watchPath),
+                 paid: true,
+              },
+              x402: {
+                 version: 2,
+                 scheme: 'exact',
+                 servicePriceUsd: dependencies.servicePriceUsd,
+                 servicePriceAtomicAmount: dependencies.serviceAtomicAmount,
+                 payTo: dependencies.serviceReceiver,
+              },
+           }),
       recoverWatch: {
          method: 'POST',
          url: absoluteUrl(
@@ -622,22 +665,19 @@ function serviceInfo(dependencies: McpDependencies) {
          ),
          paid: false,
       },
-      x402: {
-         version: 2,
-         scheme: 'exact',
-         servicePriceUsd: dependencies.servicePriceUsd,
-         servicePriceAtomicAmount: dependencies.serviceAtomicAmount,
-         payTo: dependencies.serviceReceiver,
-      },
       eligibility: buildWatchEligibilityContract(
          dependencies.watchTtlMilliseconds,
       ),
       workUnitBudget: dependencies.workUnitBudget,
       docs: {
-         product: 'https://roundwatch.observer/',
-         quickstart: 'https://roundwatch.observer/start',
-         technicalGuide:
-            'https://roundwatch.observer/algorand-payment-monitoring-api',
+         ...(researchMode
+            ? { researchProject: 'https://roundwatch.observer/' }
+            : {
+                 product: 'https://roundwatch.observer/',
+                 quickstart: 'https://roundwatch.observer/start',
+                 technicalGuide:
+                    'https://roundwatch.observer/algorand-payment-monitoring-api',
+              }),
          openapi: absoluteUrl(dependencies.publicBaseUrl, '/openapi.json'),
          llms: absoluteUrl(dependencies.publicBaseUrl, '/llms.txt'),
          github: 'https://github.com/Vladyslav-webDev/RoundWatch',
@@ -648,9 +688,13 @@ function serviceInfo(dependencies: McpDependencies) {
          eligibilityBoundarySummary(
             dependencies.watchTtlMilliseconds,
          ),
-         'New watch preparation requires a nonzero expectedSender; exact recovery deliberately accepts the original sender for legacy watches.',
+         ...(researchMode
+            ? ['Exact recovery uses the original sender and request details.']
+            : [
+                 'New watch preparation requires a nonzero expectedSender; exact recovery deliberately accepts the original sender for legacy watches.',
+                 'The MCP preparation tools do not sign or settle x402 payments.',
+              ]),
          'RoundWatch is not a webhook delivery service.',
-         'The MCP preparation tools do not sign or settle x402 payments.',
          'If a paid create response is lost, use free exact recovery instead of paying again.',
       ],
    };

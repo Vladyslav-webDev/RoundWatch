@@ -528,6 +528,7 @@ for (const scenario of ['poller systemic', 'reconciler systemic', 'poller isolat
          poller, reconciler, healthProbe: probe, maximumEvidenceAgeMilliseconds: 30_000,
       });
       const app = createApp({
+         operatingMode: 'paid',
          avmAddress: ADDRESS, store, indexer, syncFacilitatorOnStart: false,
          facilitatorClient: {
             async getSupported() { return { kinds: [], extensions: [], signers: {} }; },
@@ -669,6 +670,7 @@ for (const kind of ['poller', 'reconciler'] as const) {
       const affected = kind === 'poller' ? poller : reconciler;
       const companion = kind === 'poller' ? reconciler : poller;
       const app = createApp({
+         operatingMode: 'paid',
          avmAddress: ADDRESS, store, indexer, syncFacilitatorOnStart: false,
          facilitatorClient: {
             async getSupported() { return { kinds: [], extensions: [], signers: {} }; },

@@ -1,16 +1,17 @@
 # RoundWatch operations runbook
 
-RoundWatch is a single-instance service whose paid obligations and scan progress
-are stored in SQLite. Operational mistakes around that file can be as damaging
-as application bugs because the database is part of the service's payment
-evidence.
+RoundWatch is a single-instance service whose existing obligations and scan
+progress are stored in SQLite. The database is part of the service's payment
+evidence. Research mode preserves watch processing and settlement reconciliation
+for existing records.
 
 ## Production readiness
 
 Use the endpoints for different purposes:
 
-- `GET /health` is liveness only. It proves that the HTTP process can answer.
-- `GET /ready` is the paid-traffic readiness signal. It uses a cached real
+- `GET /health` is the liveness signal. Its `mode` field is `research` when
+  research mode is enabled.
+- `GET /ready` checks durable storage and background workers. It uses a cached real
   SQLite write/rollback probe, fresh functional Indexer evidence for both the
   scan and reconciliation routes, non-stalled poller and reconciler cycles,
   and the configured minimum free space on the database filesystem. Empty,
@@ -30,19 +31,21 @@ even when `/health` answers. An expected 404 for a synthetic transaction ID
 shows lookup route availability but cannot prove every historical lookup
 semantic; investigate persistent readiness failures against the actual route.
 
-After every deployment, require `/ready` to return HTTP 200 before directing
-new paid watch creation traffic. The application also refuses new paid watch
-creation with HTTP 503 before x402 verification while readiness is red. A
-healthy-but-not-ready process must not be treated as ready for paid obligations.
+After every deployment, require `/ready` to return HTTP 200. Paid mode uses
+readiness as one of its watch admission checks. Research mode responds with
+HTTP 503 and `watch_creation_disabled` for new watches regardless of readiness.
 
 Render's **Health Check Path must be `/ready`**. Keep `/health` available for
 lightweight liveness diagnostics, but do not configure Render routing/deploy
 health to use it. This repository has no Render Blueprint/`render.yaml`, so
 the platform health-check path is an operator-managed Dashboard setting.
 
-Routine production smoke tests should be free: liveness, readiness, an unpaid
-watch request that returns HTTP 402, and reads of already-known watch IDs.
-Do not create a paid MainNet watch merely to test deployment health.
+Routine production smoke tests use liveness, readiness, and read-only checks of
+already-known watch IDs. When verifying an approved research-mode rollout, also
+check `GET /demo` for HTTP 200 and `simulated: true`, and send an unsigned request
+to the watch creation endpoint to confirm `503`, `watch_creation_disabled`, and
+the absence of x402 payment headers. No payment or wallet is needed for these
+checks. See the [deployment runbook](DEPLOYMENT.md).
 
 ## SQLite location and WAL files
 
@@ -83,8 +86,7 @@ Perform restore drills on a copy, never on the live production database.
 1. stop any process that could write to the restore target;
 2. restore the consistent SQLite snapshot into an isolated path;
 3. run SQLite integrity validation, including `PRAGMA integrity_check;`;
-4. start RoundWatch against the isolated copy with external paid traffic
-   disabled;
+4. start RoundWatch against the isolated copy in research mode;
 5. verify that representative active and terminal watches can be read;
 6. verify that reconciliation and polling start without schema or state errors;
 7. only then treat the backup procedure as tested.
@@ -118,9 +120,13 @@ RoundWatch is presented as a general-purpose long-lived service.
 After a deploy:
 
 1. confirm the expected Git commit is running;
-2. verify `GET /health` returns HTTP 200 and identifies liveness;
+2. verify `GET /health` returns HTTP 200 and shows `mode: research` on a
+   research-mode deploy;
 3. verify `GET /ready` returns HTTP 200;
-4. make an unpaid `POST /v1/watch` and confirm HTTP 402 without settlement;
+4. in research mode, confirm `GET /demo` returns HTTP 200 with `simulated: true`
+   and unsigned `POST /v1/watch` returns `503 watch_creation_disabled` without
+   payment headers. On an explicitly approved paid-mode deploy, confirm that
+   an unsigned create request returns HTTP 402;
 5. read an existing known watch and confirm `Cache-Control: no-store`;
 6. review logs for storage, reconciliation, Indexer, or startup warnings.
 

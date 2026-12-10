@@ -1,7 +1,8 @@
 # RoundWatch Roadmap
 
-RoundWatch is a live x402-paid service for durably observing one exact future
-Algorand USDC payment.
+RoundWatch investigates durable observation of one exact future Algorand USDC
+payment. The project includes a proven historical MainNet flow and an opt-in
+research mode for demonstration and existing-watch recovery.
 
 This roadmap describes product direction, not delivery dates. Items may move
 between stages as production evidence, ecosystem changes, and operational
@@ -23,7 +24,7 @@ correctness work should not wait for demand.
 
 ## Shipped
 
-The current production baseline includes:
+The historically proven production baseline includes:
 
 - Algorand MainNet production API;
 - x402 v2 service payment through the GoPlausible facilitator;
@@ -59,24 +60,30 @@ The current production baseline includes:
 - MainNet paid end-to-end proof from the pre-hardening production baseline; and
 - public MIT-licensed repository and technical documentation.
 
-The shipped Bazaar integration is not the same claim as proven autonomous
-discoverability. A compatible client can inspect the live machine-readable
-contract, but black-box discovery by an unknown agent remains a separate
-milestone below.
+The shipped Bazaar integration exposed a machine-readable contract to compatible
+clients. Black-box discovery by an unknown agent remains a separate research
+question.
 
 The 2026-09-24 remediation checkpoint independently re-tested the previously
 reproduced security release blockers on exact production revision
 `4e291168ffee803ce663833608caa4fd1ea771f7` and verified them closed. See
 [the security verification baseline](docs/SECURITY_VERIFICATION_BASELINE_2026-09-24.md).
 
-## Current priority — Distribution and real integration evidence
+## Current priority — Research demonstrations and existing-watch recovery
 
-The immediate product priority is now to learn whether real developers and
-autonomous clients can discover, understand, and use RoundWatch without operator
-coaching. Security hardening remains a protected invariant, but it is no longer
-the default source of new work after closure of the verified release blockers.
+Keep the publicly visible mode aligned with the API's actual configuration.
+Demonstrate the retained x402 lifecycle with simulated responses or controlled
+TestNet scenarios. Use the existing MainNet records to show matching and restart
+recovery. Preserve the correctness, payment-integrity, and recovery guarantees
+that the historical experiments exercised.
 
-Near-term work should emphasize:
+## Prior distribution and integration plan
+
+The earlier paid-service plan investigated whether developers and autonomous
+clients could discover, understand, and integrate the payment flow without
+operator coaching. The following items record that plan.
+
+The plan emphasized:
 
 - direct developer conversations and integration feedback;
 - concrete Bazaar and MCP discovery tests from clients that were not configured
@@ -92,15 +99,13 @@ Near-term work should emphasize:
 - product changes justified by observed integration friction rather than
   speculative feature expansion.
 
-Do not weaken or casually refactor the verified payment, evidence, recovery,
-expiry, or readiness boundaries while pursuing distribution. Changes to those
-areas should trigger focused security regression verification.
+Focused security regression verification protects the payment, evidence,
+recovery, expiry, and readiness boundaries.
 
-## Now — Autonomy Foundation v0
+## Earlier plan — Autonomy Foundation v0
 
-The immediate priority is to make the payment and watch lifecycle unambiguous,
-recoverable, and safe for autonomous clients before adding more convenience
-layers.
+Autonomy Foundation v0 focused on making the payment and watch lifecycle
+unambiguous, recoverable, and safe for autonomous clients.
 
 ### Production baseline and autonomy boundary
 

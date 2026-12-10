@@ -116,6 +116,7 @@ const store = new RoundWatchStore(':memory:', {
 const facilitator = new RejectingFacilitator();
 
 const app = createApp({
+   operatingMode: 'paid',
    avmAddress: RECEIVER,
    facilitatorClient: facilitator as unknown as FacilitatorClient,
    store,
