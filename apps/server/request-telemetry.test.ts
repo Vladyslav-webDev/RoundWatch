@@ -59,6 +59,7 @@ test('request telemetry classifies watch, status, and MCP traffic while suppress
 
    try {
       const app = createApp({
+         operatingMode: 'paid',
          avmAddress: RECEIVER,
          facilitatorClient: facilitator(),
          store,
@@ -175,6 +176,7 @@ test('request telemetry never serializes sensitive headers, bodies, or payment m
 
    try {
       const app = createApp({
+         operatingMode: 'paid',
          avmAddress: RECEIVER,
          facilitatorClient: facilitator(),
          store,
@@ -259,6 +261,7 @@ test('routine readiness is silent but abnormal readiness remains visible', async
 
    try {
       const app = createApp({
+         operatingMode: 'paid',
          avmAddress: RECEIVER,
          facilitatorClient: facilitator(),
          store,

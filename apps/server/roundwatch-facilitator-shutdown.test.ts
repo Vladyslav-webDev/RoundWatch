@@ -232,7 +232,7 @@ test('S2 owned initialization cannot retry a 429 after application and facilitat
       setTimer: () => { timers++; throw new Error('no retry timer'); },
    });
    try {
-      const runtime = createAppRuntime({ avmAddress: requirements.payTo, store, indexer: {} as RoundWatchIndexer, facilitatorClient: facilitator });
+      const runtime = createAppRuntime({ operatingMode: 'paid', avmAddress: requirements.payTo, store, indexer: {} as RoundWatchIndexer, facilitatorClient: facilitator });
       const initialization = lifetime.track(runtime.initializePayments);
       const rejected = assert.rejects(initialization, error => error instanceof Error && error.cause instanceof ShutdownInterrupted);
       await started.promise;
@@ -254,7 +254,7 @@ test('S2 explicit payment initialization has no eager transport and is owned unt
    const facilitator = client(async () => { attempts++; started.resolve(); return response.promise; });
    const lifetime = new ApplicationLifetime();
    try {
-      const runtime = createAppRuntime({ avmAddress: requirements.payTo, store, indexer: {} as RoundWatchIndexer, facilitatorClient: facilitator });
+      const runtime = createAppRuntime({ operatingMode: 'paid', avmAddress: requirements.payTo, store, indexer: {} as RoundWatchIndexer, facilitatorClient: facilitator });
       assert.equal(attempts, 0);
       const initialized = lifetime.track(runtime.initializePayments);
       await started.promise;
@@ -279,7 +279,7 @@ test('S2 explicit HTTP initialization preserves route capability validation and 
    let attempts = 0;
    const facilitator = client(async () => { attempts++; return json({ ...supported, kinds: [{ x402Version: 2, scheme: 'exact', network: 'eip155:1' }] }); });
    try {
-      const runtime = createAppRuntime({ avmAddress: requirements.payTo, store, indexer: {} as RoundWatchIndexer, facilitatorClient: facilitator });
+      const runtime = createAppRuntime({ operatingMode: 'paid', avmAddress: requirements.payTo, store, indexer: {} as RoundWatchIndexer, facilitatorClient: facilitator });
       const initial = runtime.initializePayments();
       await assert.rejects(initial, /configuration/i);
       assert.strictEqual(runtime.initializePayments(), initial);

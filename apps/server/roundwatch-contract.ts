@@ -1,3 +1,17 @@
+export type RoundWatchOperatingMode = 'research' | 'paid';
+
+export const RESEARCH_MODE_DESCRIPTION =
+   'RoundWatch is currently operated as a technical research and demonstration project. No paid services are offered.';
+
+export function resolveRoundWatchOperatingMode(
+   value: string | undefined,
+): RoundWatchOperatingMode {
+   const mode = value === undefined ? 'research' : value;
+   if (mode === 'research' || mode === 'paid') return mode;
+
+   throw new Error('ROUNDWATCH_OPERATING_MODE must be "research" or "paid"');
+}
+
 export const NEW_WATCH_IDEMPOTENCY_PLACEHOLDER =
    'replace-with-unique-idempotency-key';
 export const NEW_WATCH_INVOICE_NOTE_PLACEHOLDER =

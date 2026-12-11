@@ -2,6 +2,48 @@
 
 RoundWatch is currently deployed on Render at `https://roundwatch-api.onrender.com`. This runbook separates the already-proven production baseline from the procedure for deploying a new version. It does not authorize a paid MainNet action.
 
+## Research mode release
+
+Research mode is the default when `ROUNDWATCH_OPERATING_MODE` is absent.
+Explicit `research` selects the same behavior. The API blocks new watch creation
+and x402 settlement, and `GET /demo` serves a free simulation. Existing status,
+exact recovery, polling, and reconciliation remain available. Only the exact
+value `paid` enables payment operations. Any other configured value, including
+an empty value, stops startup. Read `GET /health` on the deployed revision to
+confirm research mode. The proof and paid preflight below record historical
+evidence and document controlled paid operation.
+
+For Linux CI verification, keep the backend review branch separate from `main`
+and open a draft PR only after approval. Verify Render PR previews are off or
+use `[skip preview]` in the initial PR title. Put `[skip netlify]` in the newest
+backend commit message and in that PR title to suppress Netlify branch builds
+and Deploy Previews while retaining GitHub Actions verification.
+
+After release approval and CI, record the current Render deploy, take a
+SQLite-consistent backup, and verify exact recovery for representative existing
+obligations. Turn Render auto-deploy off before merging to the linked branch.
+Keep Netlify auto-publishing on hold and restrict or skip public previews until
+the API mode is verified. In `roundwatch-api`, set
+`ROUNDWATCH_OPERATING_MODE=research` with **Save only**, then use **Deploys →
+Manual Deploy → Deploy a specific commit** for the approved candidate.
+Keep `ROUNDWATCH_NETWORK=mainnet`, the existing
+`/data/roundwatch.sqlite`, and the `/ready` health check. A disk-backed redeploy
+can briefly interrupt traffic. Wait for the selected deploy to become live.
+Confirm `/health` reports research, `/ready` is healthy, and unsigned
+`POST /v1/watch` returns `503 watch_creation_disabled` without a payment
+challenge. Check the free demo, existing-watch status, exact recovery, and MCP
+and discovery metadata before publishing any change to the availability claim.
+
+On rollback, select a verified research-capable deploy to keep purchase intake
+closed. For the first research release, keep the website publication on hold
+and fix forward if no known-safe research artifact exists. A rollback to a
+pre-research image reopens the paid implementation and requires separate
+authorization. Render's dashboard rollback uses the target deploy's environment
+and keeps the current disk. Recheck the running mode and auto-deploy settings
+after any rollback. Returning to paid operation
+with the research-capable image requires explicit approval and a standard deploy
+with `ROUNDWATCH_OPERATING_MODE=paid`.
+
 ## Proven production baseline
 
 As of **2026-09-16**:
@@ -35,6 +77,7 @@ Do not rewrite historical SQLite network fields or MainNet checkpoint networks a
 
 ```env
 ROUNDWATCH_NETWORK=mainnet
+ROUNDWATCH_OPERATING_MODE=research
 AVM_ADDRESS=EQPLN32HPLPGBCNPOZUL6BL34CTNQGT3VAAMNAJWSIZGQ5CUNXOHB634XY
 FACILITATOR_URL=https://facilitator.goplausible.xyz
 ROUNDWATCH_PUBLIC_BASE_URL=https://roundwatch-api.onrender.com
@@ -67,6 +110,7 @@ MainNet startup fails closed when:
 
 - `AVM_ADDRESS` is absent or not a checksum-valid Algorand address;
 - `ROUNDWATCH_NETWORK` is neither `mainnet` nor `testnet`;
+- `ROUNDWATCH_OPERATING_MODE` is present and neither `research` nor `paid`;
 - `ROUNDWATCH_DB_PATH` is absent or relative;
 - the facilitator or Indexer URL is not absolute HTTPS;
 - `ROUNDWATCH_PUBLIC_BASE_URL` is absent, non-HTTPS, loopback, or contains credentials, a query, or a fragment;
@@ -97,7 +141,7 @@ Before a storage change:
 
 Do not copy only `roundwatch.sqlite` from a live WAL-mode service and call it a backup. See [Operations](OPERATIONS.md) for the backup/restore and incident procedure.
 
-## Routes
+## Paid mode routes
 
 Production exposes:
 
@@ -181,7 +225,7 @@ curl -i https://roundwatch-api.onrender.com/ready
 
 Expected result is HTTP 200 with `status: "ready"`, `storage: true`, `poller: true`, `reconciler: true`, `backgroundWorkers: true`, and `diskHeadroom: true`. `storage` represents a cached real SQLite write/rollback probe. Worker readiness starts unproven after restart and requires fresh functional Indexer evidence. A shared, rate-bounded read-only probe can establish recovery without a customer watch; idle or no-op cycles cannot. A systemic error, stale evidence, or stalled cycle makes readiness red. HTTP 200 from `/health` is not sufficient to accept paid traffic.
 
-Unpaid x402 preflight:
+Unpaid x402 preflight for an explicitly selected paid deployment:
 
 ```bash
 curl -i -X POST https://roundwatch-api.onrender.com/v1/watch \

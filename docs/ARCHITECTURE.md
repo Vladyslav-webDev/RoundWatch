@@ -1,8 +1,14 @@
 # RoundWatch architecture
 
-RoundWatch is a paid resource server plus two durable background loops: one reconciles service-payment settlement, and the other looks for a future invoice payment. The current implementation is a single Node.js process backed by a local SQLite database on persistent storage.
+RoundWatch is a single Node.js process backed by SQLite on persistent storage.
+One background loop reconciles existing settlement attempts, and another looks
+for future invoice payments. In research mode, both loops, watch status, and
+exact recovery continue to operate while new watch creation and x402 settlement
+are disabled. `/demo` serves a free simulated response.
 
 ## System context
+
+The diagram includes the x402 admission path enabled in paid mode.
 
 ```mermaid
 flowchart LR

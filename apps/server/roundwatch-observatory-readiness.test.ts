@@ -50,6 +50,7 @@ function routeFixture(overrides: Partial<AppDependencies> = {}, observerGetter?:
       },
    }) as unknown as RoundWatchStore;
    const dependencies: AppDependencies = {
+      operatingMode: 'paid',
       avmAddress: 'AEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEA5RCDXMI',
       facilitatorClient: new Proxy({}, { get: forbidden }) as FacilitatorClient,
       indexer: new Proxy({}, { get: forbidden }) as RoundWatchIndexer,
@@ -585,7 +586,7 @@ test('regression detects removal of the observer failure-isolation boundary', ()
       import { readFileSync } from 'node:fs';
       registerHooks({ load(url, context, nextLoad) {
          if (url.endsWith('/roundwatch-observatory-readiness.ts')) {
-            const source = readFileSync(new URL(url), 'utf8');
+            const source = readFileSync(new URL(url), 'utf8').replaceAll('\\r\\n', '\\n');
             const start = source.indexOf('   try {\\n      // Never pass');
             const end = source.indexOf('\\n}\\n', start);
             assert.ok(start >= 0 && end > start, 'Mutation target must exist');

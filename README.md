@@ -1,17 +1,17 @@
 <p align="center">
-  <img src="https://roundwatch.observer/roundwatch-og.jpg" alt="RoundWatch — durable Algorand payment monitoring" width="900" />
+  <img src="https://roundwatch.observer/favicon.svg" alt="" width="72" height="72" />
 </p>
 
 <h1 align="center">RoundWatch</h1>
 
 <p align="center">
-  <strong>Durable Algorand USDC payment monitoring for autonomous x402 workflows.</strong>
+  <strong>Exploring durable payment observation.</strong>
 </p>
 
 <p align="center">
   <a href="https://roundwatch.observer/">Website</a> ·
-  <a href="https://roundwatch.observer/start">Quickstart</a> ·
-  <a href="https://roundwatch.observer/algorand-payment-monitoring-api">Technical guide</a> ·
+  <a href="#research-quickstart">Research quickstart</a> ·
+  <a href="#mainnet-proof">MainNet evidence</a> ·
   <a href="https://roundwatch-api.onrender.com/">Live API</a> ·
   <a href="https://roundwatch-api.onrender.com/openapi.json">OpenAPI</a> ·
   <a href="https://roundwatch-api.onrender.com/llms.txt">llms.txt</a> ·
@@ -29,19 +29,21 @@
   <img src="https://img.shields.io/badge/license-MIT-2ea44f" alt="MIT license" />
 </p>
 
-RoundWatch watches **one exact future Algorand MainNet USDC payment when no transaction ID exists yet**. A caller defines the expected payment, pays a one-time x402 service fee, receives a durable watch ID, and can exit. RoundWatch persists the obligation and scan progress, then exposes verified on-chain evidence for later retrieval.
+RoundWatch is an experimental engineering project investigating reliable blockchain payment detection, persistent event monitoring, and machine-to-machine payment protocols. It explores how a short-lived caller can specify **one exact future Algorand USDC payment before a transaction ID exists**, then retrieve verified evidence after the caller has stopped running.
 
-**Production:** Algorand MainNet · Circle USDC · x402 v2 · GoPlausible facilitator · Bazaar metadata live (catalog visibility under requalification) · remote MCP endpoint · durable restart recovery.
+**Availability:** This source defaults to research mode. The API serves a simulated x402 demonstration, watch status, and exact recovery of existing records. The public instance enters research mode when an operator deploys and verifies the candidate. `/health` reports `"mode": "research"` on an instance running in that mode. New paid watches require explicit `ROUNDWATCH_OPERATING_MODE=paid`.
 
-## What it solves
+## What RoundWatch investigates
 
 A short-lived agent, job, or service may need to know whether a particular payment arrives after the caller has stopped running. Keeping that caller alive to poll an Algorand Indexer is unnecessary if a durable observer can own the wait instead.
 
-RoundWatch lets a caller define the expected payment, purchase one watch through x402, and exit. The service persists the obligation, continues scanning Algorand, and records the matching transaction for later retrieval.
+The observation engine persists the watch and scan progress, continues scanning Algorand, and records the matching transaction for later retrieval. The historical MainNet experiments tested x402 admission, separate matching of the later invoice, and recovery across restarts.
 
-A backend that already operates durable Indexer or subscriber infrastructure may reasonably implement this itself. RoundWatch is for callers that do not want to own that operational component.
+The research question is whether a short-lived caller can hand off that wait and later obtain deterministic evidence through a durable record.
 
-## Lifecycle
+## Validated watch lifecycle
+
+This is the lifecycle exercised by the prior MainNet experiments and retained for controlled development.
 
 1. The client submits the exact expected sender, receiver, atomic amount, and optional invoice note.
 2. x402 returns payment requirements and the client signs the service payment locally.
@@ -55,49 +57,49 @@ See [Architecture](docs/ARCHITECTURE.md) for the normal, recovery, and matching 
 
 See [Operations](docs/OPERATIONS.md) for readiness, backup/restore, retention, and incident procedures.
 
-See [Roadmap](ROADMAP.md) for the current product direction and prioritization.
+See [Roadmap](ROADMAP.md) for research priorities and prior work.
 
-## Live production service
+## Hosted API and research-mode behavior
 
-| Property | Current value |
+| Property | Behavior or configuration |
 | --- | --- |
 | API | `https://roundwatch-api.onrender.com` |
-| Create a watch | `POST /v1/watch` |
-| Read a watch | `GET /v1/watch/:id` |
+| Simulated x402 response in research mode | `GET /demo` returns HTTP `200` with `simulated: true` |
+| New watch creation in research mode | `POST /v1/watch` returns HTTP `503` with `watch_creation_disabled` |
+| Existing watch status | `GET /v1/watch/:id` |
+| Exact recovery for an existing watch | `POST /v1/watch/recover` |
 | Liveness | `GET /health` |
 | Readiness | `GET /ready` |
 | Network | Algorand MainNet |
 | CAIP-2 | `algorand:wGHE2Pwdvd7S12BL5FaOP20EGYesN73k` |
 | Asset | Circle USDC, ASA `31566704` |
-| Service price | `0.10 USDC` (`100000` atomic units) |
-| Service receiver | `EQPLN32HPLPGBCNPOZUL6BL34CTNQGT3VAAMNAJWSIZGQ5CUNXOHB634XY` |
-| Facilitator | `https://facilitator.goplausible.xyz` |
 | Hosting | Render, with persistent SQLite storage mounted at `/data` |
 | Eligibility deadline | 30 minutes from durable creation; terminal `expired` requires complete validated chain coverage through a fixed closing checkpoint |
 | Work budget | 500 durable background work turns per watch; exhaustion terminates as `indeterminate`, never as `expired` |
 | Open-obligation capacity | 50 globally; 5 per verified service payer |
 
-The production server does not contain or need a wallet mnemonic or private key.
+The server needs only the public receiver address. Wallet keys and signing stay with the client in controlled payment tests.
 
-> Economics v1 was deployed on 2026-09-20 at `80ed94c746f2eac4a784a3738c6dbe8306ecfa3e` with a `0.02 USDC` (`20000` atomic) price. On 2026-09-29 the public service contract was repriced to `0.10 USDC` (`100000` atomic units) without changing the 30-minute watch or 500-turn work budget. Historical paid proofs below retain the price that was live when each proof was collected.
+> Historical contract: Economics v1 was deployed on 2026-09-20 at `80ed94c746f2eac4a784a3738c6dbe8306ecfa3e` with a `0.02 USDC` (`20000` atomic) price. On 2026-09-29 the public service contract was repriced to `0.10 USDC` (`100000` atomic units) without changing the 30-minute watch or 500-turn work budget. The configured receiver was `EQPLN32HPLPGBCNPOZUL6BL34CTNQGT3VAAMNAJWSIZGQ5CUNXOHB634XY` and the facilitator was GoPlausible at `https://facilitator.goplausible.xyz`. Historical paid proofs retain the price in effect when each proof was collected.
 
 ## API
 
 ### Health and readiness
 
-`GET /health` is liveness only. Use `GET /ready` to decide whether the durable service is ready for paid traffic. Render's platform health check must target `/ready`; `/health` must remain a lightweight process-liveness endpoint and must not be used as the paid-traffic readiness signal.
+`GET /health` identifies the network and process liveness. `GET /ready` checks durable storage and background workers, including the workers that continue observing and reconciling existing watches in research mode. Render's health check targets `/ready`. Readiness alone does not enable new watches.
 
 ```http
 GET /health
 ```
 
-Production response:
+Research-mode MainNet response:
 
 ```json
 {
   "status": "ok",
   "purpose": "liveness",
-  "network": "mainnet"
+  "network": "mainnet",
+  "mode": "research"
 }
 ```
 
@@ -107,12 +109,13 @@ Readiness:
 GET /ready
 ```
 
-A ready production instance returns HTTP 200:
+A healthy MainNet instance returns HTTP `200` from `/ready`:
 
 ```json
 {
   "status": "ready",
   "network": "mainnet",
+  "mode": "research",
   "checks": {
     "storage": true,
     "backgroundWorkers": true
@@ -120,10 +123,12 @@ A ready production instance returns HTTP 200:
 }
 ```
 
-### Create a watch
+### Controlled watch creation on TestNet
+
+Research mode blocks new watches before payment verification or settlement. The following contract is available on an isolated local TestNet instance configured for the paid path. Automated regression tests exercise it with simulated facilitator results.
 
 ```http
-POST /v1/watch
+POST /spike/watch
 Content-Type: application/json
 ```
 
@@ -139,7 +144,7 @@ Example body:
 }
 ```
 
-An ordinary request receives `402 Payment Required`. An x402-capable client reads the payment requirements, signs the advertised service payment, and retries the same request. RoundWatch returns success only after settlement and durable activation succeed:
+With local paid mode enabled, an unsigned request receives `402 Payment Required`. A successful signed retry returns the durable watch only after the configured facilitator settles the service payment and the server confirms activation:
 
 ```json
 {
@@ -155,7 +160,7 @@ Request fields:
 
 | Field | Required | Rules |
 | --- | --- | --- |
-| `idempotencyKey` | Yes | String, 8–128 characters. It is globally unique in the service database. Reuse returns HTTP `409` with the existing public watch record and does not activate a second watch. |
+| `idempotencyKey` | Yes | String, 8–128 characters, scoped to the verified service payer. Use the same key only for the same watch specification. An HTTP `409` prevents another activation for that payer and key. |
 | `expectedSender` | Yes | Checksum-valid nonzero 58-character Algorand address for new watch creation. The Algorand zero address is rejected for new watches; exact recovery remains deliberately permissive for legacy paid records. |
 | `expectedReceiver` | Yes | Checksum-valid 58-character Algorand address. It is the receiver of the future invoice payment, not necessarily the RoundWatch service receiver. |
 | `atomicAmount` | Yes | Positive integer string, at most JavaScript's maximum safe integer (`9007199254740991`). For six-decimal USDC, `1000` means `0.001 USDC`. |
@@ -163,7 +168,7 @@ Request fields:
 
 The watched asset is not a request field. The server selects the USDC ASA from its explicit network configuration: MainNet ASA `31566704` or TestNet ASA `10458941`.
 
-The server controls the lifetime, work budget, and admission policy. Before purchase, RoundWatch advertises the 30-minute eligibility window and 500-turn background work budget. The eligibility clock starts when the durable obligation is prepared, before x402 settlement completes, so settlement delay consumes part of that 30-minute window. Callers cannot override either bound. Passing the wall-clock deadline does not itself expire a watch; proof requires complete chain coverage through a closing checkpoint. If the work budget is exhausted first, the watch terminates as `indeterminate` with `terminalReason=work_budget_exhausted`, never as a false `expired`. At most 50 unfinished obligations may be open globally and at most 5 may be open for the verified service payer. Capacity exhaustion returns HTTP `429` before settlement.
+The observation contract uses a 30-minute eligibility window and 500-turn background work budget. The eligibility clock starts when the durable obligation is prepared, before x402 settlement completes, so settlement delay consumes part of that 30-minute window. Callers cannot override either bound. Passing the wall-clock deadline does not itself expire a watch; proof requires complete chain coverage through a closing checkpoint. If the work budget is exhausted first, the watch terminates as `indeterminate` with `terminalReason=work_budget_exhausted`, never as a false `expired`. At most 50 unfinished obligations may be open globally and at most 5 may be open for the verified service payer. Capacity exhaustion returns HTTP `429` before settlement in paid mode.
 
 ### Read a watch
 
@@ -216,23 +221,24 @@ A transaction matches only when all configured properties agree:
 
 Only confirmed **top-level direct** asset transfers strictly after the confirmed service-payment round are considered. The exact eligibility boundaries are `confirmed-round > activationRound` and `round-time < expiresAt`: a same-round invoice is ineligible, and a block timestamp exactly equal to the deadline is also ineligible. Sender, receiver, ASA, atomic amount, and optional note must match. Inner transactions, clawback transfers, and asset close-out transfers are explicitly outside the current RoundWatch matching contract and do not count as invoice payments. Processing time does not affect eligibility.
 
-## x402 payment and recovery
+## x402 experiments and existing-watch recovery
+
+For a lost watch ID, send the exact original watch specification and the public `servicePayer` address to `POST /v1/watch/recover`. Recovery is free. It returns an exact watch once service settlement was confirmed, including terminal expiry and post-activation indeterminate outcomes.
 
 The Hono resource server uses x402 v2 and the hosted GoPlausible facilitator. Before settlement, RoundWatch persists the deterministic Algorand service-payment transaction ID and immutable receiver, ASA, atomic amount, payer, `FirstValid`, and `LastValid` terms derived from the verified signed payload. After settlement, an exact Indexer lookup supplies the confirmed service-payment round, which becomes both the activation baseline and initial cursor.
 
-New offers use canonical Algorand CAIP-2 IDs (the first 32 base64url characters of the genesis hash). Full genesis hashes remain in on-chain transactions. Historical SQLite evidence and MainNet checkpoints retain their original full-hash IDs; settlement matching recognizes only the explicit MainNet and TestNet alias pairs, without treating those networks as equivalent. Legacy checkpoint recovery remains free and never falls back to purchasing another watch. This release upgrades the official x402 SDK packages to 2.29.0 with Zod 4.6.7. Canonical offers have offline compatibility coverage; hosted canonical verification/settlement is not yet qualified, and the earlier live proof used legacy IDs.
+The retained paid implementation uses canonical Algorand CAIP-2 IDs (the first 32 base64url characters of the genesis hash). Full genesis hashes remain in on-chain transactions. Historical SQLite evidence and MainNet checkpoints retain their original full-hash IDs; settlement matching recognizes only the explicit MainNet and TestNet alias pairs, without treating those networks as equivalent. The official x402 SDK packages are at 2.29.0 with Zod 4.6.7. Canonical offers have offline compatibility coverage; hosted canonical verification/settlement is not yet qualified, and the earlier live proof used legacy IDs.
 
-If the process stops after on-chain settlement but before activation is committed, the reconciliation worker looks up that exact transaction under persisted exponential backoff. It activates only when the original immutable terms agree. A bare 404 is retryable; only a sufficiently covered post-`LastValid` historical absence search can establish terminal nonpayment. A definitive confirmed mismatch fails closed. The free recovery-without-ID lookup preserves the watch-ID disclosure boundary while returning explicit `retryable`/`terminal`, stable reason, and next-action metadata for an exact unresolved checkpoint.
+If the process stops after on-chain settlement but before activation is committed, the reconciliation worker looks up that exact transaction under persisted exponential backoff. The reconciler reads the Indexer and records evidence in SQLite. It has no facilitator or transaction-submission path and activates a watch only when the original immutable terms agree. A bare 404 is retryable. A sufficiently covered post-`LastValid` historical absence search can establish terminal nonpayment. A definitive confirmed mismatch fails closed. The free recovery-without-ID lookup preserves the watch-ID disclosure boundary while returning explicit `retryable`/`terminal`, stable reason, and next-action metadata for an exact unresolved checkpoint.
 
 All Indexer calls share one token-bucket/concurrency dispatcher. Scans use finite round windows and page-level validation; each page and retry consumes capacity. Each durable work turn is additionally guarded to at most four logical Indexer request opportunities for active polling or three for settlement reconciliation, so the default 500-turn contract has a conservative 2,000-background-request ceiling. Indexer response bodies are capped at 8 MiB before JSON parsing and continuation tokens are capped at 4 KiB, so a malformed or hostile upstream cannot allocate unbounded parser/token memory. Any response body that is not consumed because of a declared-size rejection, allowed 404, or other non-OK status is explicitly cancelled before the dispatcher slot is released. Validated historical scan pages may be reused across sweeps, but the process-local LRU is bounded by both entry count and serialized payload bytes. Pagination tokens stay in memory, so restart replays the unfinished window from its durable cursor. When the deadline has passed, RoundWatch fixes an indexed block whose timestamp is at or after the deadline as `closingRound`; only complete validated coverage through that round can produce `expired`. Status reads never manufacture expiry from wall time.
 
-## Local development
+## Research quickstart
 
 Requirements:
 
 - Node.js 24;
-- pnpm 12.3.4 (declared by the workspace); and
-- a TestNet account only if you intentionally exercise a paid local flow.
+- pnpm 12.3.4 (declared by the workspace).
 
 Install dependencies:
 
@@ -244,6 +250,7 @@ Copy `apps/server/.env.example` to `apps/server/.env` and configure a public Tes
 
 ```env
 ROUNDWATCH_NETWORK=testnet
+ROUNDWATCH_OPERATING_MODE=research
 AVM_ADDRESS=<public TestNet receiver address>
 FACILITATOR_URL=https://facilitator.goplausible.xyz
 ROUNDWATCH_DB_PATH=data/roundwatch.sqlite
@@ -275,14 +282,13 @@ Free checks:
 ```bash
 curl -i http://localhost:4021/health
 curl -i http://localhost:4021/ready
-curl -i -X POST http://localhost:4021/spike/watch \
-  -H "content-type: application/json" \
-  --data '{"idempotencyKey":"local-invoice-001","expectedSender":"3YFZ47IAKPB4H6B7U6MXI35HCAB5E6DA47UANIHOON53J7I5SMXUSYQXQQ","expectedReceiver":"EQPLN32HPLPGBCNPOZUL6BL34CTNQGT3VAAMNAJWSIZGQ5CUNXOHB634XY","atomicAmount":"1"}'
+curl -i http://localhost:4021/demo
+curl -i -X POST http://localhost:4021/spike/watch
 ```
 
-The readiness request must return HTTP `200` before a paid watch can be admitted. It is backed by a cached SQLite write/rollback probe, fresh functional Indexer evidence for the poller and reconciler, worker stall detection, and a filesystem free-space floor. Startup is unready until bounded read-only Indexer probes establish health; empty customer cycles cannot do so. A non-ready service returns HTTP `503` from watch creation before x402 verification. The final request should return HTTP `402` before any payment. The server's default local route is `/spike/watch`, not the production `/v1/watch` route.
+`/health` shows research mode. `/demo` returns HTTP `200` and `"simulated": true`. The final request returns HTTP `503` with `watch_creation_disabled` and no payment challenge. `/ready` returns HTTP `200` once the SQLite write/rollback probe, Indexer route probes, worker freshness, and disk free-space checks pass. The local TestNet watch route is `/spike/watch`.
 
-Paid TestNet utilities use `apps/client/.env` and keep signing in the client process. Never use a funded MainNet mnemonic for local development and never commit an `.env` file. The automated test suite does not require a wallet or make payments.
+The default test suite uses synthetic inputs and requires no wallet. An omitted `ROUNDWATCH_OPERATING_MODE` selects research. Startup rejects any value other than the exact string `research` or `paid`. To exercise the retained paid path on a controlled local TestNet instance, set `ROUNDWATCH_OPERATING_MODE=paid` and use the TestNet utilities. They read `apps/client/.env` and keep signing in the client process. Keep funded MainNet mnemonics out of local development and all `.env` files out of version control.
 
 ## TestNet and MainNet separation
 
@@ -317,12 +323,12 @@ GitHub Actions runs with read-only repository permissions, pins third-party acti
 - MainNet startup validates the network, receiver address, HTTPS endpoints, public base URL, and persistent database path.
 - Service settlement is reconciled against exact on-chain fields before recovery activation.
 - Future invoice matching is exact, and activation never starts without a safe round cursor.
-- SQLite uniqueness on the idempotency key prevents duplicate watch creation.
+- SQLite uniqueness on the verified payer and idempotency key prevents duplicate watch creation.
 - Transactional global/per-payer admission and the shared finite Indexer dispatcher bound persistent and external work; capacity rejection happens before settlement.
 - MCP and free recovery POSTs have independent anonymous request admission before body parsing; MCP version/envelope/tool-argument validation follows the supported modern/legacy contract instead of permissive coercion.
 - `.env` files and wallet material must never be committed; CI enforces tracked-env and full-history secret checks.
 
-The status API is not an authenticated vault: anyone who knows a watch ID can query its public record. Status and other watch-specific responses use `Cache-Control: no-store`. Do not put sensitive information in `invoiceNote` or use RoundWatch metadata as a secret store. `/health` is liveness only; use `/ready` to check durable storage and background-worker readiness before directing paid traffic. The challenge release retains terminal rows until deliberate operator maintenance; there is no public deletion API. See [Security](docs/SECURITY.md) and [Operations](docs/OPERATIONS.md) for trust boundaries and operational procedures.
+Anyone who knows a watch ID can query its public record. Status and other watch-specific responses use `Cache-Control: no-store`. Keep sensitive information out of `invoiceNote` and other watch metadata. The challenge release retains terminal rows until deliberate operator maintenance. See [Security](docs/SECURITY.md) and [Operations](docs/OPERATIONS.md) for trust boundaries and operational procedures.
 
 ## MainNet proof
 
@@ -332,6 +338,8 @@ The production flow was executed successfully on **2026-09-16**:
 - durable watch: `7c606f02-0257-4dfd-b59c-a13b61f480f0`;
 - later invoice transfer: `VZKWYELPR4HHXPXM476NRLNU4JUKAEUUD4HGHFNAHDRD5IBFB2MA`, confirmed round `65096073`;
 - RoundWatch reported the same invoice transaction as matched at round `65096073`.
+
+The [historical watch status](https://roundwatch-api.onrender.com/v1/watch/7c606f02-0257-4dfd-b59c-a13b61f480f0) is available as a read-only demonstration.
 
 Independent MainNet Indexer verification confirmed both transfers used Circle USDC ASA `31566704`, the expected sender and receiver, and atomic amounts `1000` for the service payment and `1` for the watched invoice. The matched watch persisted across multiple Render redeploys.
 

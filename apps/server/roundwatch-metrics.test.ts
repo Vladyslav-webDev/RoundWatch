@@ -1533,6 +1533,7 @@ test('HTTP instrumentation separates health, public status, and unpaid watch cre
 
    try {
       const app = createApp({
+         operatingMode: 'paid',
          avmAddress: receiver,
          facilitatorClient: {
             getSupported: async () => ({

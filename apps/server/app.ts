@@ -66,6 +66,8 @@ import {
    NEW_WATCH_IDEMPOTENCY_PLACEHOLDER,
    NEW_WATCH_INVOICE_NOTE_PLACEHOLDER,
    newWatchCallerIntentAdmissionError,
+   resolveRoundWatchOperatingMode,
+   type RoundWatchOperatingMode,
 } from './roundwatch-contract.js';
 import { handleMcpHttpRequest } from './mcp.js';
 import {
@@ -231,6 +233,7 @@ export interface AppDependencies {
    store: RoundWatchStore;
    indexer: RoundWatchIndexer;
    networkConfig?: RoundWatchNetworkConfig;
+   operatingMode?: RoundWatchOperatingMode;
    publicBaseUrl?: string;
    syncFacilitatorOnStart?: boolean;
    requireSettlementIntent?: boolean;
@@ -411,6 +414,10 @@ function buildAppRuntime(dependencies: AppDependencies): AppRuntime {
       paidAdmissionReadinessCheck,
       requestTelemetry,
    } = dependencies;
+   const operatingMode = resolveRoundWatchOperatingMode(dependencies.operatingMode);
+   const researchMode = operatingMode === 'research';
+   const modeMetadata = researchMode ? { mode: operatingMode } : {};
+   const metadataCacheControl = researchMode ? 'no-store' : 'public, max-age=300';
    let publicReadinessObserver: PublicReadinessObserver | undefined;
    try {
       publicReadinessObserver = dependencies.publicReadinessObserver;
@@ -479,6 +486,7 @@ function buildAppRuntime(dependencies: AppDependencies): AppRuntime {
    const publicWatchResource = publicBaseUrl ? `${publicBaseUrl}${watchPath}` : undefined;
    const machineReadableDocsOptions = {
       networkConfig,
+      operatingMode,
       publicBaseUrl,
       serviceReceiver: avmAddress,
       servicePriceUsd: ROUNDWATCH_SERVICE_PRICE_USD,
@@ -489,14 +497,16 @@ function buildAppRuntime(dependencies: AppDependencies): AppRuntime {
    };
    const openApiDocument = buildOpenApiDocument(machineReadableDocsOptions);
    const llmsTxt = buildLlmsTxt(machineReadableDocsOptions);
-   const resourceServer = new x402ResourceServer(observeFacilitatorClient(facilitatorClient));
+   const resourceServer = researchMode
+      ? undefined
+      : new x402ResourceServer(observeFacilitatorClient(facilitatorClient));
 
-   resourceServer.register(networkConfig.network, new ExactAvmScheme());
-   resourceServer.registerExtension(
+   resourceServer?.register(networkConfig.network, new ExactAvmScheme());
+   resourceServer?.registerExtension(
       bazaarResourceServerExtension as unknown as ResourceServerExtension,
    );
 
-   resourceServer.onAfterSettle(async context => {
+   resourceServer?.onAfterSettle(async context => {
       const transport = context.transportContext as
          | HTTPTransportContext
          | undefined;
@@ -583,7 +593,7 @@ function buildAppRuntime(dependencies: AppDependencies): AppRuntime {
       }
    });
 
-   resourceServer.onSettleFailure(async context => {
+   resourceServer?.onSettleFailure(async context => {
       const transport = context.transportContext as
          | HTTPTransportContext
          | undefined;
@@ -672,8 +682,8 @@ function buildAppRuntime(dependencies: AppDependencies): AppRuntime {
    }
 
    app.get('/', c => {
-      c.header('cache-control', 'public, max-age=300');
-      return c.html(merchantIdentityHtml());
+      c.header('cache-control', metadataCacheControl);
+      return c.html(merchantIdentityHtml(operatingMode));
    });
 
    app.get('/health', c => {
@@ -682,6 +692,7 @@ function buildAppRuntime(dependencies: AppDependencies): AppRuntime {
          status: 'ok',
          purpose: 'liveness',
          network: networkConfig.name,
+         ...modeMetadata,
       });
    });
 
@@ -704,6 +715,7 @@ function buildAppRuntime(dependencies: AppDependencies): AppRuntime {
             {
                status: snapshot.ready ? 'ready' : 'not_ready',
                network: networkConfig.name,
+               ...modeMetadata,
                checks: snapshot.checks,
             },
             snapshot.ready ? 200 : 503,
@@ -715,6 +727,7 @@ function buildAppRuntime(dependencies: AppDependencies): AppRuntime {
             {
                status: 'not_ready',
                network: networkConfig.name,
+               ...modeMetadata,
                checks: {
                   readinessCheck: false,
                },
@@ -740,28 +753,19 @@ function buildAppRuntime(dependencies: AppDependencies): AppRuntime {
    });
 
    app.get('/openapi.json', c => {
-      c.header('cache-control', 'public, max-age=300');
+      c.header('cache-control', metadataCacheControl);
       return c.json(openApiDocument);
    });
 
    app.get('/llms.txt', c => {
-      c.header('cache-control', 'public, max-age=300');
+      c.header('cache-control', metadataCacheControl);
       return c.text(llmsTxt);
    });
 
+   const mcpDependencies = { ...machineReadableDocsOptions, store };
    app.all('/mcp', async c => {
       if (c.req.method !== 'POST') {
-         return handleMcpHttpRequest(c.req.raw, {
-            store,
-            networkConfig,
-            publicBaseUrl,
-            serviceReceiver: avmAddress,
-            servicePriceUsd: ROUNDWATCH_SERVICE_PRICE_USD,
-            serviceAtomicAmount: ROUNDWATCH_SERVICE_ATOMIC_AMOUNT,
-            workUnitBudget,
-            watchTtlMilliseconds,
-            watchPath,
-         });
+         return handleMcpHttpRequest(c.req.raw, mcpDependencies);
       }
 
       const admission = mcpRequestGate.tryAcquire();
@@ -777,17 +781,7 @@ function buildAppRuntime(dependencies: AppDependencies): AppRuntime {
       }
 
       try {
-         return await handleMcpHttpRequest(c.req.raw, {
-            store,
-            networkConfig,
-            publicBaseUrl,
-            serviceReceiver: avmAddress,
-            servicePriceUsd: ROUNDWATCH_SERVICE_PRICE_USD,
-            serviceAtomicAmount: ROUNDWATCH_SERVICE_ATOMIC_AMOUNT,
-            workUnitBudget,
-            watchTtlMilliseconds,
-            watchPath,
-         });
+         return await handleMcpHttpRequest(c.req.raw, mcpDependencies);
       } finally {
          admission.release();
       }
@@ -854,6 +848,16 @@ function buildAppRuntime(dependencies: AppDependencies): AppRuntime {
       if (c.req.method !== 'POST') {
          await next();
          return;
+      }
+
+      if (researchMode) {
+         return c.json(
+            {
+               error: 'New RoundWatch watches are unavailable in research mode',
+               code: 'watch_creation_disabled',
+            },
+            503,
+         );
       }
 
       beginAcceptance();
@@ -1054,6 +1058,11 @@ function buildAppRuntime(dependencies: AppDependencies): AppRuntime {
    });
 
    app.use('*', async (c, next) => {
+      if (researchMode) {
+         await next();
+         return;
+      }
+
       const paidResource = classifyPaidResourceRequest(
          c.req.method,
          c.req.url,
@@ -1119,7 +1128,7 @@ function buildAppRuntime(dependencies: AppDependencies): AppRuntime {
       }
    });
 
-   const paymentHttpServer = new x402HTTPResourceServer(
+   const paymentHttpServer = resourceServer && new x402HTTPResourceServer(
          resourceServer,
          {
             'GET /demo': {
@@ -1165,27 +1174,40 @@ function buildAppRuntime(dependencies: AppDependencies): AppRuntime {
             },
          },
    );
-   const paymentMiddleware = paymentMiddlewareFromHTTPServer(
-      paymentHttpServer,
-      undefined,
-      undefined,
-      syncFacilitatorOnStart,
-   );
-   app.use(async (c, next) => {
-      observeAcceptanceStage('payment_protocol');
-      const response = await paymentMiddleware(c, next);
-      const observedResponse = response instanceof Response ? response : c.res;
-      // This is the normal SDK unsigned offer response, observed after its
-      // construction. Other 402s and empty presented headers are not challenges.
-      if (c.req.header('payment-signature') === undefined && observedResponse.status === 402 &&
-          observedResponse.headers.has('payment-required')) {
-         observeAcceptance('challenge_issued', 'payment_required');
-      }
-      return response;
-   });
+   if (paymentHttpServer) {
+      const paymentMiddleware = paymentMiddlewareFromHTTPServer(
+         paymentHttpServer,
+         undefined,
+         undefined,
+         syncFacilitatorOnStart,
+      );
+      app.use(async (c, next) => {
+         observeAcceptanceStage('payment_protocol');
+         const response = await paymentMiddleware(c, next);
+         const observedResponse = response instanceof Response ? response : c.res;
+         // This is the normal SDK unsigned offer response, observed after its
+         // construction. Other 402s and empty presented headers are not challenges.
+         if (c.req.header('payment-signature') === undefined && observedResponse.status === 402 &&
+             observedResponse.headers.has('payment-required')) {
+            observeAcceptance('challenge_issued', 'payment_required');
+         }
+         return response;
+      });
+   }
 
    // Known-good regression baseline when ROUNDWATCH_NETWORK is omitted/testnet.
    app.get('/demo', c => {
+      if (researchMode) {
+         c.header('cache-control', 'no-store');
+         return c.json({
+            ok: true,
+            mode: operatingMode,
+            simulated: true,
+            message: 'Simulated x402 response for research. No payment was requested or settled.',
+            timestamp: new Date().toISOString(),
+         });
+      }
+
       return c.json({
          ok: true,
          message: 'x402 payment verified',
@@ -1454,7 +1476,7 @@ function buildAppRuntime(dependencies: AppDependencies): AppRuntime {
    return {
       app,
       initializePayments: () => {
-         initialization ??= paymentHttpServer.initialize();
+         initialization ??= paymentHttpServer?.initialize() ?? Promise.resolve();
          return initialization;
       },
    };

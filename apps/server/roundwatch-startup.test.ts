@@ -1,7 +1,16 @@
 import assert from 'node:assert/strict';
-import { EventEmitter } from 'node:events';
+import { spawn } from 'node:child_process';
+import { EventEmitter, once } from 'node:events';
+import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { createServer } from 'node:http';
+import { createRequire } from 'node:module';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import test from 'node:test';
+import { setTimeout as wait } from 'node:timers/promises';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
+import { ALGORAND_TESTNET_CAIP2, LEGACY_ALGORAND_TESTNET } from '../algorand-networks.js';
 import { ApplicationLifetime } from './roundwatch-application-lifetime.js';
 import {
    closeNodeServer,
@@ -11,6 +20,164 @@ import {
 } from './roundwatch-shutdown-coordinator.js';
 import { installShutdownSignals, startProductionRuntime } from './roundwatch-startup.js';
 import { RoundWatchStore } from './roundwatch-store.js';
+
+test('server entry point defaults to research and requires explicit paid configuration', { timeout: 30_000 }, async t => {
+   const directory = mkdtempSync(join(tmpdir(), 'roundwatch-mode-'));
+   const receiver = 'AEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEA5RCDXMI';
+   const payer = 'BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBAKQ4C4';
+   const previousTransaction = 'B'.repeat(51) + 'A';
+   const watchSpec = {
+      idempotencyKey: 'submitted-before-research', expectedSender: payer,
+      expectedReceiver: receiver, atomicAmount: '1', assetId: 10458941,
+   };
+   const previousStorePath = join(directory, 'missing.sqlite');
+   const previousStore = new RoundWatchStore(previousStorePath);
+   let watchId: string;
+   try {
+      watchId = previousStore.prepareWatch(watchSpec, {
+         expectedTransaction: previousTransaction, network: LEGACY_ALGORAND_TESTNET,
+         payer, receiver, assetId: watchSpec.assetId, atomicAmount: '100000',
+         firstValid: 800, lastValid: 900,
+      }).watch.id;
+      previousStore.markSettlementUnknown(watchId);
+   } finally { previousStore.close(); }
+
+   const facilitatorRequests: string[] = [];
+   const indexerRequests: string[] = [];
+   const upstream = createServer((request, response) => {
+      const { pathname } = new URL(request.url!, 'http://localhost');
+      const roundTime = Math.floor(Date.now() / 1000);
+      response.setHeader('content-type', 'application/json');
+      if (pathname.startsWith('/facilitator/')) {
+         facilitatorRequests.push(`${request.method} ${pathname}`);
+         if (pathname === '/facilitator/supported' && request.method === 'GET') {
+            response.end(JSON.stringify({
+               kinds: [{ x402Version: 2, scheme: 'exact', network: ALGORAND_TESTNET_CAIP2 }],
+               extensions: [], signers: {},
+            }));
+         } else { response.writeHead(500).end('{}'); }
+         return;
+      }
+
+      indexerRequests.push(`${request.method} ${pathname}`);
+      if (pathname === '/health') response.end('{"round":1000}');
+      else if (pathname === `/v2/transactions/${previousTransaction}`) {
+         response.end(JSON.stringify({ transaction: {
+            id: previousTransaction, sender: payer, 'confirmed-round': 850,
+            'round-time': roundTime, 'tx-type': 'axfer',
+            'asset-transfer-transaction': { 'asset-id': watchSpec.assetId, amount: 100000, receiver },
+         } }));
+      } else if (pathname.startsWith('/v2/blocks/')) {
+         response.end(JSON.stringify({ round: Number(pathname.split('/').at(-1)), timestamp: roundTime }));
+      } else if (pathname === '/v2/transactions' || pathname.startsWith('/v2/assets/')) {
+         response.end('{"transactions":[],"current-round":1000}');
+      } else { response.writeHead(404).end('{}'); }
+   });
+   t.after(async () => {
+      const closed = once(upstream, 'close');
+      upstream.close();
+      upstream.closeAllConnections();
+      await closed;
+      rmSync(directory, { recursive: true, force: true });
+   });
+   upstream.listen(0, '127.0.0.1');
+   await once(upstream, 'listening');
+   const upstreamAddress = upstream.address();
+   assert(upstreamAddress && typeof upstreamAddress !== 'string');
+   const upstreamUrl = `http://127.0.0.1:${upstreamAddress.port}`;
+
+   const entryPoint = fileURLToPath(new URL('./index.ts', import.meta.url));
+   const tsxImport = pathToFileURL(createRequire(import.meta.url).resolve('tsx')).href;
+   for (const [name, value] of [
+      ['missing', undefined], ['research', 'research'], ['invalid', ' paid '], ['paid', 'paid'],
+   ] as const) await t.test(name, async () => {
+      facilitatorRequests.length = 0;
+      indexerRequests.length = 0;
+      const reservation = createServer();
+      reservation.listen(0, '127.0.0.1');
+      await once(reservation, 'listening');
+      const address = reservation.address();
+      assert(address && typeof address !== 'string');
+      const base = `http://127.0.0.1:${address.port}`;
+      await new Promise<void>(resolve => reservation.close(() => resolve()));
+      const dbPath = join(directory, `${name}.sqlite`);
+      const child = spawn(process.execPath, ['--import', tsxImport, entryPoint], {
+         cwd: directory,
+         env: {
+            PATH: process.env.PATH, SystemRoot: process.env.SystemRoot,
+            TEMP: process.env.TEMP, TMP: process.env.TMP,
+            AVM_ADDRESS: receiver, FACILITATOR_URL: `${upstreamUrl}/facilitator`,
+            ALGORAND_INDEXER_URL: upstreamUrl, ROUNDWATCH_NETWORK: 'testnet',
+            ROUNDWATCH_DB_PATH: dbPath, PORT: String(address.port),
+            ...(value === undefined ? { ROUNDWATCH_TESTNET_EXIT_AFTER_SETTLE: '1' } : { ROUNDWATCH_OPERATING_MODE: value }),
+         },
+      });
+      let output = '';
+      child.stdout.on('data', data => { output += data.toString(); });
+      child.stderr.on('data', data => { output += data.toString(); });
+      const exit = once(child, 'close');
+      const request = (path: string, init?: RequestInit) => fetch(base + path, { ...init, signal: AbortSignal.timeout(1500) });
+      try {
+         if (name === 'invalid') {
+            assert.deepEqual(await exit, [1, null]);
+            assert.match(output, /ROUNDWATCH_OPERATING_MODE must be/);
+            assert.equal(existsSync(dbPath), false);
+            assert.deepEqual(facilitatorRequests, []);
+            assert.deepEqual(indexerRequests, []);
+            return;
+         }
+         let ready: Response | undefined;
+         for (let attempt = 0; attempt < 80 && child.exitCode === null; attempt++) {
+            ready = await request('/ready').catch(() => undefined);
+            if (ready?.ok) break;
+            await ready?.body?.cancel();
+            await wait(100);
+         }
+         assert.equal(ready?.status, 200, output);
+         const readiness = await ready!.json() as { mode?: string };
+         const create = await request('/spike/watch', { method: 'POST' });
+         const demo = await request('/demo');
+         if (name === 'paid') {
+            assert.equal(readiness.mode, undefined);
+            for (const response of [create, demo]) {
+               assert.equal(response.status, 402);
+               assert.ok(response.headers.has('payment-required'));
+            }
+            assert.deepEqual(facilitatorRequests, ['GET /facilitator/supported']);
+            return;
+         }
+         assert.equal(readiness.mode, 'research');
+         assert.equal(create.status, 503);
+         assert.equal(demo.status, 200);
+         for (const response of [create, demo]) {
+            assert.equal(response.headers.has('payment-required'), false);
+            assert.equal(response.headers.has('payment-response'), false);
+         }
+         assert.equal((await create.json() as { code: string }).code, 'watch_creation_disabled');
+         assert.equal((await demo.json() as { simulated: boolean }).simulated, true);
+         if (name === 'missing') {
+            const result = await request('/spike/watch/recover', {
+               method: 'POST', headers: { 'content-type': 'application/json' },
+               body: JSON.stringify({ ...watchSpec, servicePayer: payer }),
+            });
+            assert.equal(result.status, 200, output);
+            const { watch } = await result.json() as { watch: Record<string, unknown> };
+            assert.equal(watch.id, watchId);
+            assert.equal(watch.state, 'active');
+            assert.equal(watch.serviceNetwork, LEGACY_ALGORAND_TESTNET);
+            assert.equal(watch.serviceTransaction, previousTransaction);
+            assert.equal(watch.activationRound, 850);
+            assert.ok(indexerRequests.includes(`GET /v2/transactions/${previousTransaction}`));
+            assert.doesNotMatch(output, /TESTNET FAULT INJECTION ARMED/);
+         }
+         assert.deepEqual(facilitatorRequests, []);
+         assert.ok(indexerRequests.every(request => request.startsWith('GET ')));
+      } finally {
+         child.kill();
+         await exit;
+      }
+   });
+});
 
 function gate<T>() {
    let resolve!: (value: T | PromiseLike<T>) => void;

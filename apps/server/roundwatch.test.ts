@@ -25,13 +25,15 @@ import {
 import { getTransactionId, isValidAlgorandAddress } from '@x402/avm';
 
 import { currentWorkClaim } from './roundwatch-test-claims.js';
-import { ALGORAND_TESTNET, createApp, ROUNDWATCH_SERVICE_ATOMIC_AMOUNT, TESTNET_USDC_ASSET_ID } from './app.js';
+import { ALGORAND_TESTNET, createApp, createAppRuntime, ROUNDWATCH_SERVICE_ATOMIC_AMOUNT, TESTNET_USDC_ASSET_ID } from './app.js';
 import {
    MAINNET_NETWORK_CONFIG,
    TESTNET_NETWORK_CONFIG,
    resolveRoundWatchNetwork,
    resolveRoundWatchPublicBaseUrl,
 } from './network-config.js';
+import { MCP_MODERN_PROTOCOL_VERSION } from './mcp.js';
+import { resolveRoundWatchOperatingMode } from './roundwatch-contract.js';
 import {
    AlgorandIndexerClient,
    IndexerHttpError,
@@ -98,10 +100,213 @@ const SIGNED_SERVICE_TX_ID = getTransactionId(
    Buffer.from(SIGNED_SERVICE_PAYMENT, 'base64'),
 );
 
+test('research mode stops signed and unsigned x402 traffic and remains reversible', async t => {
+   assert.equal(resolveRoundWatchOperatingMode(undefined), 'research');
+   assert.equal(resolveRoundWatchOperatingMode('paid'), 'paid');
+   assert.equal(resolveRoundWatchOperatingMode('research'), 'research');
+   assert.throws(() => resolveRoundWatchOperatingMode(''));
+   assert.throws(() => resolveRoundWatchOperatingMode('reserch'));
+   assert.throws(() => resolveRoundWatchOperatingMode(' paid '));
+
+   for (const networkConfig of [MAINNET_NETWORK_CONFIG, TESTNET_NETWORK_CONFIG]) {
+      await t.test(networkConfig.name, async t => {
+         const store = new RoundWatchStore(':memory:');
+         t.after(() => store.close());
+         const indexer = new FakeIndexer(100);
+         const verify = t.mock.fn(async () => { throw new Error('unexpected verification'); });
+         const settle = t.mock.fn(async () => { throw new Error('unexpected settlement'); });
+         const getSupported = t.mock.fn(async () => ({
+            kinds: [{ x402Version: 2, scheme: 'exact', network: networkConfig.network }],
+            extensions: [],
+            signers: {},
+         }));
+         const watchPath = networkConfig.name === 'mainnet' ? '/v1/watch' : '/spike/watch';
+         const options = {
+            store,
+            indexer,
+            networkConfig,
+            avmAddress: SERVICE_RECEIVER,
+            facilitatorClient: { getSupported, verify, settle },
+         };
+         const invalid = { ...options, operatingMode: ' paid ' as 'paid' };
+         assert.throws(() => createApp(invalid), /ROUNDWATCH_OPERATING_MODE must be/);
+         assert.throws(() => createAppRuntime(invalid), /ROUNDWATCH_OPERATING_MODE must be/);
+
+         const paid = createAppRuntime({ ...options, operatingMode: 'paid' });
+         await paid.initializePayments();
+         const offer = await paid.app.request(watchPath, { method: 'POST' });
+         assert.equal(offer.status, 402);
+         const required = decodePaymentRequiredHeader(offer.headers.get('payment-required')!);
+         const paymentHeader = encodePaymentSignatureHeader({
+            x402Version: 2,
+            accepted: required.accepts[0]!,
+            payload: { paymentGroup: [SIGNED_SERVICE_PAYMENT], paymentIndex: 0 },
+         });
+         const demoOffer = await paid.app.request('/demo');
+         assert.equal(demoOffer.status, 402);
+         assert.ok(demoOffer.headers.get('payment-required'));
+         const previousSupportedCalls = getSupported.mock.callCount();
+         const readinessCheck = t.mock.fn(() => ({ ready: true, checks: { storage: true } }));
+         const prepare = t.mock.method(store, 'prepareWatch');
+
+         const research = createAppRuntime({ ...options, readinessCheck });
+         await research.initializePayments();
+         const body = JSON.stringify({ ...SPEC, expectedSender: WATCH_SENDER, assetId: networkConfig.usdcAssetIdNumber });
+         const watchHeaders: HeadersInit[] = [{}, { 'Payment-Signature': paymentHeader }, { 'X-Payment': paymentHeader }];
+         for (const path of [watchPath, `${watchPath}?client=retry`]) {
+            for (const headers of watchHeaders) {
+               const request = new Request(`https://roundwatch.example${path}`, { method: 'POST', headers, body });
+               const blocked = await research.app.request(request);
+               assert.equal(blocked.status, 503);
+               assert.equal(blocked.headers.get('cache-control'), 'no-store');
+               assert.equal(blocked.headers.get('payment-required'), null);
+               assert.equal(blocked.headers.get('payment-response'), null);
+               assert.equal((await blocked.json() as { code: string }).code, 'watch_creation_disabled');
+               assert.equal(request.bodyUsed, false);
+            }
+         }
+
+         for (const path of [watchPath.toUpperCase(), `${watchPath}/`, watchPath.replace('/watch', '//watch'), watchPath.replace('/watch', '/%77atch'), '/watch']) {
+            const blocked = await research.app.request(path, {
+               method: 'POST', headers: { 'Payment-Signature': paymentHeader }, body,
+            });
+            assert.ok([404, 503].includes(blocked.status), `${path} status ${blocked.status}`);
+            assert.equal(blocked.headers.get('payment-required'), null);
+            assert.equal(blocked.headers.get('payment-response'), null);
+         }
+
+         const demoHeaders: HeadersInit[] = [{}, { 'Payment-Signature': paymentHeader }, { 'Payment-Signature': 'malformed' }];
+         for (const headers of demoHeaders) {
+            const demo = await research.app.request('/demo', { headers });
+            assert.equal(demo.status, 200);
+            assert.equal(demo.headers.get('cache-control'), 'no-store');
+            assert.equal(demo.headers.get('payment-required'), null);
+            assert.equal(demo.headers.get('payment-response'), null);
+            assert.equal((await demo.json() as { simulated: boolean }).simulated, true);
+         }
+         assert.equal(prepare.mock.callCount(), 0);
+         assert.equal(readinessCheck.mock.callCount(), 0);
+         assert.equal(getSupported.mock.callCount(), previousSupportedCalls);
+         assert.equal(verify.mock.callCount(), 0);
+         assert.equal(settle.mock.callCount(), 0);
+
+         const ready = await research.app.request('/ready');
+         assert.equal(ready.status, 200);
+         assert.deepEqual(await ready.json(), {
+            status: 'ready', network: networkConfig.name, mode: 'research', checks: { storage: true },
+         });
+
+         const restored = createAppRuntime({ ...options, operatingMode: 'paid' });
+         await restored.initializePayments();
+         assert.equal((await restored.app.request(watchPath, { method: 'POST' })).status, 402);
+         assert.equal((await restored.app.request('/demo')).status, 402);
+      });
+   }
+});
+
+test('research mode publishes demo-only metadata and keeps exact durable recovery and MCP status', async t => {
+   const store = new RoundWatchStore(':memory:');
+   t.after(() => store.close());
+   const pendingSpec = { ...SPEC, idempotencyKey: 'existing-pending-watch' };
+   const existing = store.prepareWatch(SPEC, intent()).watch;
+   const pending = store.prepareWatch(pendingSpec, intent('PENDING_SERVICE_TX')).watch;
+   store.activateWatch(existing.id, { transaction: 'SERVICE_TX', network: ALGORAND_TESTNET, payer: PAYER }, 100);
+   const failFacilitator = async () => { throw new Error('unexpected facilitator call'); };
+   const app = createApp({
+      store,
+      indexer: new FakeIndexer(101),
+      operatingMode: 'research',
+      avmAddress: SERVICE_RECEIVER,
+      facilitatorClient: { getSupported: failFacilitator, verify: failFacilitator, settle: failFacilitator },
+   });
+
+   const status = await app.request(`/spike/watch/${existing.id}`);
+   assert.equal(status.status, 200);
+   assert.equal(status.headers.get('cache-control'), 'no-store');
+   const previousStatus = await status.json();
+   const recover = (spec: WatchSpec, servicePayer: string) => app.request('/spike/watch/recover', {
+      method: 'POST', body: JSON.stringify({ ...spec, servicePayer }),
+   });
+   const recovered = await recover(SPEC, PAYER);
+   assert.equal(recovered.status, 200);
+   assert.deepEqual(await recovered.json(), previousStatus);
+   assert.equal((await recover(SPEC, RECEIVER)).status, 404);
+   assert.equal((await recover(pendingSpec, PAYER)).status, 409);
+   assert.equal(store.getWatch(pending.id)?.state, 'settlement_pending');
+
+   const health = await app.request('/health');
+   assert.deepEqual(await health.json(), { status: 'ok', purpose: 'liveness', network: 'testnet', mode: 'research' });
+   const root = await app.request('/');
+   assert.equal(root.headers.get('cache-control'), 'no-store');
+   const rootHtml = await root.text();
+   assert.match(rootHtml, /No paid services are offered\./);
+   assert.match(rootHtml, /<meta name="twitter:card" content="summary"/);
+   assert.doesNotMatch(rootHtml, /(?:og|twitter):image|roundwatch-og\.jpg/);
+   const openApi = await app.request('/openapi.json');
+   assert.equal(openApi.headers.get('cache-control'), 'no-store');
+   type Operation = { responses: Record<string, unknown>; 'x-x402'?: unknown };
+   const schema = await openApi.json() as { paths: Record<string, Record<string, Operation>> };
+   const create = schema.paths['/spike/watch']!.post!;
+   assert.ok(create.responses['503']);
+   assert.equal(create.responses['402'], undefined);
+   assert.equal(create['x-x402'], undefined);
+   assert.ok(schema.paths['/demo']!.get!.responses['200']);
+   const llms = await app.request('/llms.txt');
+   assert.equal(llms.headers.get('cache-control'), 'no-store');
+   const instructions = await llms.text();
+   assert.match(instructions, /No paid services are offered\./);
+   assert.doesNotMatch(instructions, /PAYMENT-SIGNATURE|\bpayTo\b|\$0\.10/);
+
+   const mcp = (method: string, params: Record<string, unknown> = {}, modern = false) => app.request('/mcp', {
+      method: 'POST',
+      headers: modern ? {
+         'mcp-protocol-version': MCP_MODERN_PROTOCOL_VERSION,
+         'mcp-method': method,
+         ...(typeof params.name === 'string' ? { 'mcp-name': params.name } : {}),
+      } : {},
+      body: JSON.stringify({
+         jsonrpc: '2.0', id: 1, method,
+         params: { ...params, ...(modern ? { _meta: { 'io.modelcontextprotocol/protocolVersion': MCP_MODERN_PROTOCOL_VERSION } } : {}) },
+      }),
+   });
+   const discovery = await mcp('server/discover', {}, true);
+   assert.equal(discovery.status, 200);
+   assert.doesNotMatch(await discovery.text(), /prepare_watch/);
+   const list = await mcp('tools/list', {}, true);
+   assert.equal(list.status, 200);
+   const { result } = await list.json() as { result: { tools: { name: string }[] } };
+   assert.deepEqual(result.tools.map(tool => tool.name), [
+      'roundwatch.service_info', 'roundwatch.prepare_recovery', 'roundwatch.get_watch',
+   ]);
+   for (const modern of [false, true]) {
+      const staleCall = await mcp('tools/call', { name: 'roundwatch.prepare_watch' }, modern);
+      assert.equal(staleCall.status, 400);
+      assert.match(await staleCall.text(), /unavailable in research mode/);
+   }
+   const info = await mcp('tools/call', { name: 'roundwatch.service_info' });
+   assert.equal(info.status, 200);
+   const serviceInfo = await info.text();
+   assert.match(serviceInfo, /No paid services are offered/);
+   assert.doesNotMatch(serviceInfo, /\bpayTo\b|\bservicePriceUsd\b|\bservicePriceAtomicAmount\b/);
+   const mcpStatus = await mcp('tools/call', { name: 'roundwatch.get_watch', arguments: { watchId: existing.id } }, true);
+   assert.equal(mcpStatus.status, 200);
+   assert.match(await mcpStatus.text(), /SERVICE_TX/);
+   const mcpRecovery = await mcp('tools/call', {
+      name: 'roundwatch.prepare_recovery',
+      arguments: {
+         idempotencyKey: SPEC.idempotencyKey, expectedSender: SPEC.expectedSender, expectedReceiver: SPEC.expectedReceiver,
+         atomicAmount: SPEC.atomicAmount, invoiceNote: SPEC.invoiceNote, servicePayer: PAYER,
+      },
+   });
+   assert.equal(mcpRecovery.status, 200);
+   assert.match(await mcpRecovery.text(), /\/spike\/watch\/recover/);
+});
+
 test('API root exposes RoundWatch merchant identity metadata without an x402 challenge', async () => {
    const store = new RoundWatchStore(':memory:');
    try {
       const app = createApp({
+         operatingMode: 'paid',
          avmAddress: RECEIVER,
          facilitatorClient: {
             getSupported: async () => ({
@@ -127,6 +332,7 @@ test('API root exposes RoundWatch merchant identity metadata without an x402 cha
          html,
          /<meta property="og:image" content="https:\/\/roundwatch\.observer\/roundwatch-og\.jpg"/,
       );
+      assert.match(html, /<meta name="twitter:card" content="summary_large_image"/);
       assert.match(
          html,
          /<link rel="icon" type="image\/svg\+xml" href="https:\/\/roundwatch\.observer\/favicon\.svg"/,
@@ -145,6 +351,7 @@ test('machine-readable OpenAPI describes the live MainNet RoundWatch contract wi
    const store = new RoundWatchStore(':memory:');
    try {
       const app = createApp({
+         operatingMode: 'paid',
          avmAddress: RECEIVER,
          facilitatorClient: {
             getSupported: async () => ({
@@ -261,6 +468,7 @@ test('llms.txt explains when agents should and should not use RoundWatch', async
    const store = new RoundWatchStore(':memory:');
    try {
       const app = createApp({
+         operatingMode: 'paid',
          avmAddress: RECEIVER,
          facilitatorClient: {
             getSupported: async () => ({
@@ -324,6 +532,7 @@ test('MCP server supports modern discovery, deterministic tool listing, and watc
    const store = new RoundWatchStore(':memory:');
    try {
       const app = createApp({
+         operatingMode: 'paid',
          avmAddress: RECEIVER,
          facilitatorClient: {
             getSupported: async () => ({
@@ -711,6 +920,7 @@ test('MCP get_watch returns free durable state and redacts internal fields', asy
    try {
       const prepared = store.prepareWatch(SPEC);
       const app = createApp({
+         operatingMode: 'paid',
          avmAddress: RECEIVER,
          facilitatorClient: {
             getSupported: async () => ({
@@ -779,6 +989,7 @@ test('MCP endpoint keeps stateless legacy initialize compatibility', async () =>
    const store = new RoundWatchStore(':memory:');
    try {
       const app = createApp({
+         operatingMode: 'paid',
          avmAddress: RECEIVER,
          facilitatorClient: {
             getSupported: async () => ({
@@ -827,6 +1038,7 @@ test('MCP rejects unsupported and conflicting protocol-version signals', async (
    const store = new RoundWatchStore(':memory:');
    try {
       const app = createApp({
+         operatingMode: 'paid',
          avmAddress: RECEIVER,
          facilitatorClient: {
             getSupported: async () => ({
@@ -933,6 +1145,7 @@ test('MCP rejects permissive envelope, negotiation, and tool-schema fallbacks', 
    const store = new RoundWatchStore(':memory:');
    try {
       const app = createApp({
+         operatingMode: 'paid',
          avmAddress: RECEIVER,
          facilitatorClient: {
             getSupported: async () => ({
@@ -1163,6 +1376,7 @@ test('liveness and readiness are separate service signals', async () => {
    try {
       let workersReady = false;
       const app = createApp({
+         operatingMode: 'paid',
          avmAddress: RECEIVER,
          facilitatorClient: {
             getSupported: async () => ({
@@ -1254,6 +1468,7 @@ test('unpaid discovery skips paid readiness while the signed retry refreshes it'
       } as unknown as FacilitatorClient;
 
       const app = createApp({
+         operatingMode: 'paid',
          avmAddress: SERVICE_RECEIVER,
          facilitatorClient: facilitator,
          store,
@@ -1352,6 +1567,7 @@ test('discovery gate: unsigned offers survive readiness failures while every pre
                const lines: string[] = [];
                const watchPath = networkConfig.name === 'mainnet' ? '/v1/watch' : '/spike/watch';
                const app = createApp({
+                  operatingMode: 'paid',
                   avmAddress: SERVICE_RECEIVER, facilitatorClient: facilitator, store, indexer,
                   networkConfig, publicBaseUrl: 'https://roundwatch.invalid',
                   ...(source === 'paid' ? { paidAdmissionReadinessCheck: paid } : {}),
@@ -1509,6 +1725,7 @@ test('Wave A: readiness loss or exception during verification rejects before dur
       };
       const prepare = t.mock.method(store, 'prepareWatch');
       const app = createApp({
+         operatingMode: 'paid',
          avmAddress: SERVICE_RECEIVER, facilitatorClient: facilitator, store, indexer,
          requireSettlementIntent: true,
          paidAdmissionReadinessCheck: Object.assign(() => {
@@ -1604,6 +1821,7 @@ test('Wave A follow-up: worker failure in the async readiness return gap is reje
    let readinessCalls = 0;
    let guardCalls = 0;
    const app = createApp({
+      operatingMode: 'paid',
       avmAddress: SERVICE_RECEIVER, facilitatorClient: facilitator, store, indexer,
       requireSettlementIntent: true,
       paidAdmissionReadinessCheck: Object.assign(async () => {
@@ -1709,6 +1927,7 @@ test('Wave A: healthy two-gate paid request shares one complete capability probe
       return prepare(...args);
    });
    const app = createApp({
+      operatingMode: 'paid',
       avmAddress: SERVICE_RECEIVER, facilitatorClient: facilitator, store,
       indexer: new MiddlewareIndexer(), requireSettlementIntent: true,
       paidAdmissionReadinessCheck: Object.assign(() => {
@@ -1754,6 +1973,7 @@ test('Wave A: readiness loss after durable preparation preserves settlement and 
       return settle(payload, requirements);
    };
    const app = createApp({
+      operatingMode: 'paid',
       avmAddress: SERVICE_RECEIVER, facilitatorClient: facilitator, store,
       indexer: new MiddlewareIndexer(), requireSettlementIntent: true,
       paidAdmissionReadinessCheck: Object.assign(
@@ -2015,6 +2235,7 @@ test('non-ready durable service refuses paid watch admission before x402 verific
 
    try {
       const app = createApp({
+         operatingMode: 'paid',
          avmAddress: RECEIVER,
          facilitatorClient: {
             verify: async () => {
@@ -2090,6 +2311,7 @@ test('watch status is no-store and exposes terminal settlement reconciliation ex
       assert.equal(stored?.settlementReconciliationTerminal, true);
 
       const app = createApp({
+         operatingMode: 'paid',
          avmAddress: RECEIVER,
          facilitatorClient: {
             getSupported: async () => ({
@@ -2154,6 +2376,7 @@ test('MCP rejects oversized bodies before JSON-RPC dispatch and bounds reflected
    const store = new RoundWatchStore(':memory:');
    try {
       const app = createApp({
+         operatingMode: 'paid',
          avmAddress: RECEIVER,
          facilitatorClient: {
             getSupported: async () => ({
@@ -2203,6 +2426,7 @@ test('MCP anonymous request gate rate-limits free parsing work', async () => {
    const store = new RoundWatchStore(':memory:');
    try {
       const app = createApp({
+         operatingMode: 'paid',
          avmAddress: RECEIVER,
          facilitatorClient: {
             getSupported: async () => ({
@@ -2253,6 +2477,7 @@ test('watch creation rejects oversized JSON before payment verification middlewa
    const facilitator = new DelayedRejectingFacilitator();
    try {
       const app = createApp({
+         operatingMode: 'paid',
          avmAddress: RECEIVER,
          facilitatorClient: facilitator,
          store,
@@ -2304,6 +2529,7 @@ test('signed watch body admission bounds slow readers and releases after timeout
 
    try {
       const app = createApp({
+         operatingMode: 'paid',
          avmAddress: RECEIVER,
          facilitatorClient: facilitator,
          store,
@@ -2418,6 +2644,7 @@ test('all paid resources share the signed-payment verification admission gate', 
       const facilitator = new DelayedRejectingFacilitator();
       try {
          const app = createApp({
+            operatingMode: 'paid',
             avmAddress: RECEIVER,
             facilitatorClient: facilitator,
             store,
@@ -2535,6 +2762,7 @@ test('noncanonical paid-route aliases are rejected before x402 verification', as
 
       try {
          const app = createApp({
+            operatingMode: 'paid',
             avmAddress: RECEIVER,
             facilitatorClient: facilitator,
             store,
@@ -2631,6 +2859,7 @@ test('unpaid malformed watch input receives discovery 402, while signed malforme
 
    try {
       const app = createApp({
+         operatingMode: 'paid',
          avmAddress: RECEIVER,
          facilitatorClient: {
             getSupported: async () => ({
@@ -2739,6 +2968,7 @@ test('zero expectedSender is discovery-only when unsigned and rejected before pa
       } as unknown as FacilitatorClient;
 
       const app = createApp({
+         operatingMode: 'paid',
          avmAddress: RECEIVER,
          facilitatorClient: facilitator,
          store,
@@ -2812,6 +3042,7 @@ test('x402 payment headers are exposed to browser clients and preflight allows p
    const store = new RoundWatchStore(':memory:');
    try {
       const app = createApp({
+         operatingMode: 'paid',
          avmAddress: RECEIVER,
          facilitatorClient: {
             getSupported: async () => ({
@@ -2884,6 +3115,7 @@ for (const [config, canonical, legacy] of [
       let verifyCalls = 0, settleCalls = 0;
       try {
          const app = createApp({
+            operatingMode: 'paid',
             avmAddress: RECEIVER, store, indexer: new FakeIndexer(100),
             networkConfig: config, publicBaseUrl: 'https://roundwatch-api.onrender.com',
             facilitatorClient: {
@@ -2943,6 +3175,7 @@ test('TestNet remains the default and the x402 requirement preserves network, as
    const store = new RoundWatchStore(':memory:');
    try {
       const app = createApp({
+         operatingMode: 'paid',
          avmAddress: RECEIVER,
          facilitatorClient: {
             getSupported: async () => ({
@@ -2991,6 +3224,7 @@ test('Bazaar discovery watch example uses checksum-valid Algorand addresses', as
    const store = new RoundWatchStore(':memory:');
    try {
       const app = createApp({
+         operatingMode: 'paid',
          avmAddress: RECEIVER,
          facilitatorClient: {
             getSupported: async () => ({
@@ -3123,6 +3357,7 @@ test('signed discovery idempotency placeholder is rejected before facilitator ve
          },
       } as unknown as FacilitatorClient;
       const app = createApp({
+         operatingMode: 'paid',
          avmAddress: SERVICE_RECEIVER,
          facilitatorClient: facilitator,
          store,
@@ -3199,6 +3434,7 @@ test('served OpenAPI watch example is structurally useful but cannot execute unc
 
    try {
       const app = createApp({
+         operatingMode: 'paid',
          avmAddress: SERVICE_RECEIVER,
          facilitatorClient: {
             getSupported: async () => ({
@@ -3288,6 +3524,7 @@ test('verified payer cannot obtain a legacy NULL-payer watch through replay', as
          legacySpec.idempotencyKey,
       );
       const app = createApp({
+         operatingMode: 'paid',
          avmAddress: SERVICE_RECEIVER,
          facilitatorClient: facilitator,
          store,
@@ -3338,6 +3575,7 @@ for (const state of ['settlement_pending', 'settlement_unknown'] as const) {
       const before = store.getWatch(original.id);
       const facilitator = new MiddlewareFacilitator(store, spec.idempotencyKey);
       const app = createApp({
+         operatingMode: 'paid',
          avmAddress: SERVICE_RECEIVER, facilitatorClient: facilitator,
          store, indexer: new MiddlewareIndexer(), requireSettlementIntent: true,
       });
@@ -3361,6 +3599,7 @@ test('paid x402 middleware persists signed purchase terms and activates from the
    const indexer = new MiddlewareIndexer();
    const facilitator = new MiddlewareFacilitator(store, 'middleware-paid');
    const app = createApp({
+      operatingMode: 'paid',
       avmAddress: SERVICE_RECEIVER,
       facilitatorClient: facilitator,
       store,
@@ -3456,6 +3695,7 @@ for (const captureMethod of ['captureWatch', 'captureExistingWatch'] as const) {
          return syntheticServiceTransferResponse();
       }, 1_000, metrics);
       const app = createApp({
+         operatingMode: 'paid',
          avmAddress: SERVICE_RECEIVER, facilitatorClient: facilitator,
          store, indexer, economicsMetrics: metrics, requireSettlementIntent: true,
       });
@@ -3505,6 +3745,7 @@ for (const outcome of ['success', 'failure', 'timeout'] as const) {
       const indexer = new AlgorandIndexerClient('https://indexer.example.test', dispatcher,
          async () => { started(); return held; }, 1_000, metrics);
       const app = createApp({
+         operatingMode: 'paid',
          avmAddress: SERVICE_RECEIVER, facilitatorClient: facilitator,
          store, indexer, economicsMetrics: metrics, requireSettlementIntent: true,
       });
@@ -3601,6 +3842,7 @@ for (const entry of ['existing', 'partial-capture', 'cleanup-error'] as const) {
          return Response.json(response);
       }, 1_000, metrics);
       const app = createApp({
+         operatingMode: 'paid',
          avmAddress: SERVICE_RECEIVER, facilitatorClient: facilitator,
          store, indexer, economicsMetrics: metrics, requireSettlementIntent: true,
       });
@@ -3669,6 +3911,7 @@ for (const outcome of ['valid', 'stale-mismatch', 'stale-mismatch-with-recorder'
             return Response.json(response);
          }, 1_000, metrics);
       const app = createApp({
+         operatingMode: 'paid',
          avmAddress: SERVICE_RECEIVER, facilitatorClient: facilitator,
          store, indexer, economicsMetrics: metrics, requireSettlementIntent: true,
       });
@@ -3737,6 +3980,7 @@ for (const fault of ['record', 'finish-before', 'finish-after', 'log', 'warning'
          return Response.json(response);
       }, 1_000, metrics);
       const app = createApp({
+         operatingMode: 'paid',
          avmAddress: SERVICE_RECEIVER, facilitatorClient: facilitator,
          store, indexer, economicsMetrics: metrics, requireSettlementIntent: true,
       });
@@ -3785,6 +4029,7 @@ test('B3 followup F2 failed real app capture cannot release a replacement after 
       new IndexerRequestDispatcher({ requestsPerSecond: 1_000, burst: 10, concurrency: 1 }),
       async () => { started(); return response; }, 1_000, metrics);
    const app = createApp({
+      operatingMode: 'paid',
       avmAddress: SERVICE_RECEIVER, facilitatorClient: facilitator,
       store, indexer, economicsMetrics: metrics, requireSettlementIntent: true,
    });
@@ -3831,6 +4076,7 @@ test('settled payment survives activation lookup failure and reconciles without 
    indexer.activationFailuresRemaining = 1;
    const facilitator = new MiddlewareFacilitator(store, 'middleware-recovery');
    const app = createApp({
+      operatingMode: 'paid',
       avmAddress: SERVICE_RECEIVER,
       facilitatorClient: facilitator,
       store,
@@ -3902,6 +4148,7 @@ test('route-level global and payer admission rejection occur before x402 settlem
          const rejectedKey = `${scope}-route-rejected`;
          const facilitator = new MiddlewareFacilitator(store, rejectedKey);
          const app = createApp({
+            operatingMode: 'paid',
             avmAddress: SERVICE_RECEIVER,
             facilitatorClient: facilitator,
             store,
@@ -3958,6 +4205,7 @@ test('recovery lookup returns only an exact existing activated watch and never i
 
       let facilitatorCalls = 0;
       const app = createApp({
+         operatingMode: 'paid',
          avmAddress: SERVICE_RECEIVER,
          facilitatorClient: {
             verify: async () => {
@@ -4085,6 +4333,7 @@ test('recovery preserves exact legacy zero-sender watches created before admissi
       );
 
       const app = createApp({
+         operatingMode: 'paid',
          avmAddress: SERVICE_RECEIVER,
          facilitatorClient: {
             getSupported: async () => ({
@@ -4161,6 +4410,7 @@ test('recovery lookup keeps confirmed-settlement terminal watches recoverable', 
       assert.equal(store.getWatch(indeterminate.id)?.state, 'indeterminate');
 
       const app = createApp({
+         operatingMode: 'paid',
          avmAddress: SERVICE_RECEIVER,
          facilitatorClient: {
             getSupported: async () => ({
@@ -4221,6 +4471,7 @@ test('recovery lookup refuses non-active obligations without exposing a watch ID
       );
 
       const app = createApp({
+         operatingMode: 'paid',
          avmAddress: SERVICE_RECEIVER,
          facilitatorClient: {
             getSupported: async () => ({
@@ -4288,6 +4539,7 @@ test('recovery lookup distinguishes retryable from terminal settlement reconcili
       store.markSettlementUnknown(watch.id);
 
       const app = createApp({
+         operatingMode: 'paid',
          avmAddress: SERVICE_RECEIVER,
          facilitatorClient: {
             getSupported: async () => ({
@@ -4377,6 +4629,7 @@ test('free recovery lookup has independent bounded admission before body parsing
    const store = new RoundWatchStore(':memory:');
    try {
       const app = createApp({
+         operatingMode: 'paid',
          avmAddress: SERVICE_RECEIVER,
          facilitatorClient: {
             getSupported: async () => ({
@@ -6312,6 +6565,7 @@ test('permanent Indexer rejection consumes one turn, persists fail-closed termin
       assert.equal(store.getWatch(prepared.id)?.workUnitsUsed, 1);
 
       const app = createApp({
+         operatingMode: 'paid',
          avmAddress: RECEIVER,
          facilitatorClient: {
             getSupported: async () => ({
@@ -8113,6 +8367,7 @@ test('acceptance funnel: local rejection reasons precede all verification and se
       let verifyCalls = 0;
       let settleCalls = 0;
       const app = createApp({
+         operatingMode: 'paid',
          avmAddress: SERVICE_RECEIVER, store, indexer: new MiddlewareIndexer(),
          facilitatorClient: {
             verify: async () => { verifyCalls++; return { isValid: false }; },
@@ -8166,6 +8421,7 @@ test('acceptance funnel: gates, body deadlines and empty headers retain their ex
          };
          const gateOptions = { requestsPerSecond: 1, burst: limit === 'rate' ? 1 : 10, concurrency: 1, nowMilliseconds: () => 0 };
          const app = createApp({
+            operatingMode: 'paid',
             avmAddress: SERVICE_RECEIVER, store, indexer: new MiddlewareIndexer(), facilitatorClient: facilitator,
             ...(gate === 'body' ? { signedWatchBodyGateOptions: gateOptions } : { signedPaymentGateOptions: gateOptions }),
             requestTelemetry: { log: line => lines.push(line) },
@@ -8213,6 +8469,7 @@ test('acceptance funnel: gates, body deadlines and empty headers retain their ex
       const lines: string[] = [];
       const facilitator = new DelayedRejectingFacilitator();
       const app = createApp({
+         operatingMode: 'paid',
          avmAddress: SERVICE_RECEIVER, store, indexer: new MiddlewareIndexer(), facilitatorClient: facilitator,
          signedWatchBodyReadTimeoutMilliseconds: 20, requestTelemetry: { log: line => lines.push(line) },
       });
@@ -8316,6 +8573,7 @@ test('acceptance funnel: composed purchase outcomes preserve HTTP, calls, storag
             let readinessCalls = 0;
             const economics = new RoundWatchEconomicsMetrics();
             const app = createApp({
+               operatingMode: 'paid',
                avmAddress: SERVICE_RECEIVER, store, indexer, facilitatorClient: facilitator,
                requireSettlementIntent: true, economicsMetrics: economics,
                readinessCheck: () => {
