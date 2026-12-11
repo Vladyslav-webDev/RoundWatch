@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="https://roundwatch.observer/roundwatch-og.jpg" alt="RoundWatch — durable Algorand payment monitoring" width="900" />
+  <img src="https://roundwatch.observer/favicon.svg" alt="" width="72" height="72" />
 </p>
 
 <h1 align="center">RoundWatch</h1>

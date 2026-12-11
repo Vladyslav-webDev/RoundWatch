@@ -13,10 +13,17 @@ an empty value, stops startup. Read `GET /health` on the deployed revision to
 confirm research mode. The proof and paid preflight below record historical
 evidence and document controlled paid operation.
 
+For Linux CI verification, keep the backend review branch separate from `main`
+and open a draft PR only after approval. Verify Render PR previews are off or
+use `[skip preview]` in the initial PR title. Put `[skip netlify]` in the newest
+backend commit message and in that PR title to suppress Netlify branch builds
+and Deploy Previews while retaining GitHub Actions verification.
+
 After release approval and CI, record the current Render deploy, take a
 SQLite-consistent backup, and verify exact recovery for representative existing
-obligations. Review Render auto-deploy before merging and hold Netlify
-auto-publishing until the API mode is verified. In `roundwatch-api`, set
+obligations. Turn Render auto-deploy off before merging to the linked branch.
+Keep Netlify auto-publishing on hold and restrict or skip public previews until
+the API mode is verified. In `roundwatch-api`, set
 `ROUNDWATCH_OPERATING_MODE=research` with **Save only**, then use **Deploys →
 Manual Deploy → Deploy a specific commit** for the approved candidate.
 Keep `ROUNDWATCH_NETWORK=mainnet`, the existing

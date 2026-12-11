@@ -1,8 +1,9 @@
 # RoundWatch Roadmap
 
 RoundWatch investigates durable observation of one exact future Algorand USDC
-payment. The project includes a proven historical MainNet flow and an opt-in
-research mode for demonstration and existing-watch recovery.
+payment. Research mode is the default for demonstrations and existing-watch
+recovery. The historical MainNet payment flow remains documented, and payment
+intake requires explicit `ROUNDWATCH_OPERATING_MODE=paid`.
 
 This roadmap describes product direction, not delivery dates. Items may move
 between stages as production evidence, ecosystem changes, and operational

@@ -53,15 +53,15 @@ export function merchantIdentityHtml(operatingMode: RoundWatchOperatingMode): st
     <meta property="og:url" content="${ROUNDWATCH_SITE_URL}/" />
     <meta property="og:title" content="${title}" />
     <meta property="og:description" content="${description}" />
-    <meta property="og:image" content="${ROUNDWATCH_OG_IMAGE_URL}" />
+    ${researchMode ? '' : `<meta property="og:image" content="${ROUNDWATCH_OG_IMAGE_URL}" />
     <meta property="og:image:type" content="image/jpeg" />
     <meta property="og:image:width" content="1200" />
     <meta property="og:image:height" content="630" />
-    <meta property="og:image:alt" content="RoundWatch payment monitoring API" />
-    <meta name="twitter:card" content="summary_large_image" />
+    <meta property="og:image:alt" content="RoundWatch payment monitoring API" />`}
+    <meta name="twitter:card" content="${researchMode ? 'summary' : 'summary_large_image'}" />
     <meta name="twitter:title" content="${title}" />
     <meta name="twitter:description" content="${description}" />
-    <meta name="twitter:image" content="${ROUNDWATCH_OG_IMAGE_URL}" />
+    ${researchMode ? '' : `<meta name="twitter:image" content="${ROUNDWATCH_OG_IMAGE_URL}" />`}
     <script type="application/ld+json">${structuredData}</script>
     <style>
       :root { color-scheme: dark; font-family: Inter, ui-sans-serif, system-ui, sans-serif; }

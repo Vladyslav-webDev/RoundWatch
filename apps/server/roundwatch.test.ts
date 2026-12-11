@@ -238,7 +238,10 @@ test('research mode publishes demo-only metadata and keeps exact durable recover
    assert.deepEqual(await health.json(), { status: 'ok', purpose: 'liveness', network: 'testnet', mode: 'research' });
    const root = await app.request('/');
    assert.equal(root.headers.get('cache-control'), 'no-store');
-   assert.match(await root.text(), /No paid services are offered\./);
+   const rootHtml = await root.text();
+   assert.match(rootHtml, /No paid services are offered\./);
+   assert.match(rootHtml, /<meta name="twitter:card" content="summary"/);
+   assert.doesNotMatch(rootHtml, /(?:og|twitter):image|roundwatch-og\.jpg/);
    const openApi = await app.request('/openapi.json');
    assert.equal(openApi.headers.get('cache-control'), 'no-store');
    type Operation = { responses: Record<string, unknown>; 'x-x402'?: unknown };
@@ -329,6 +332,7 @@ test('API root exposes RoundWatch merchant identity metadata without an x402 cha
          html,
          /<meta property="og:image" content="https:\/\/roundwatch\.observer\/roundwatch-og\.jpg"/,
       );
+      assert.match(html, /<meta name="twitter:card" content="summary_large_image"/);
       assert.match(
          html,
          /<link rel="icon" type="image\/svg\+xml" href="https:\/\/roundwatch\.observer\/favicon\.svg"/,
